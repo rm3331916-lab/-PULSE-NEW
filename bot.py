@@ -1,0 +1,46 @@
+"""PULSE Telegram bot entry point."""
+
+import logging
+
+from telegram import Update
+from telegram.ext import Application, CommandHandler, ContextTypes
+
+from pulse.config import Settings
+from pulse.handlers import help_command, start_command
+from pulse.health import start_health_server
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+)
+logger = logging.getLogger("PULSE")
+
+
+async def id_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.effective_message:
+        return
+    user_id = update.effective_user.id if update.effective_user else "نامشخص"
+    chat_id = update.effective_chat.id if update.effective_chat else "نامشخص"
+    await update.effective_message.reply_text(
+        f"شناسه کاربر: `{user_id}`\nشناسه گفتگو: `{chat_id}`",
+        parse_mode="Markdown",
+    )
+
+
+def main() -> None:
+    settings = Settings.from_env()
+    health_server = start_health_server(settings.port)
+    application = Application.builder().token(settings.bot_token).build()
+    application.add_handler(CommandHandler("start", start_command))
+    application.add_handler(CommandHandler("help", help_command))
+    application.add_handler(CommandHandler("id", id_command))
+    logger.info("PULSE starting")
+    try:
+        application.run_polling(allowed_updates=Update.ALL_TYPES)
+    finally:
+        health_server.shutdown()
+        health_server.server_close()
+
+
+if __name__ == "__main__":
+    main()
