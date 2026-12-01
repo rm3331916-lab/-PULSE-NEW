@@ -10,6 +10,7 @@ from pulse.handlers import help_command, start_command
 from pulse.handlers.admin import group_id_command
 from pulse.handlers.owner import owner_command
 from pulse.health import start_health_server
+from pulse.voice import VoiceAccount
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(name)s | %(message)s")
 logger = logging.getLogger("PULSE")
@@ -25,10 +26,44 @@ async def id_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     )
 
 
+async def start_voice_account(application: Application) -> None:
+    """Start PULSE ACCOUNT when its three private Railway variables exist."""
+    try:
+        account = VoiceAccount.from_env()
+        application.bot_data["voice_account"] = account
+        if account is None:
+            logger.info("PULSE ACCOUNT is not configured; bot will run without voice")
+            return
+        await account.start()
+    except Exception:
+        # Voice-account problems must not take down the working bot.
+        logger.exception("PULSE ACCOUNT could not start; PULSE BOT will continue")
+
+
+async def stop_voice_account(application: Application) -> None:
+    account = application.bot_data.get("voice_account")
+    if account is not None:
+        await account.close()
+
+
+async def post_init(application: Application) -> None:
+    await start_voice_account(application)
+
+
+async def post_shutdown(application: Application) -> None:
+    await stop_voice_account(application)
+
+
 def main() -> None:
     settings = Settings.from_env()
     health_server = start_health_server(settings.port)
-    application = Application.builder().token(settings.bot_token).build()
+    application = (
+        Application.builder()
+        .token(settings.bot_token)
+        .post_init(post_init)
+        .post_shutdown(post_shutdown)
+        .build()
+    )
     application.bot_data["settings"] = settings
     application.add_handler(CommandHandler("start", start_command))
     application.add_handler(CommandHandler("help", help_command))
