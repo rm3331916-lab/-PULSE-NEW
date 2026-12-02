@@ -1,2 +1,4 @@
 python-telegram-bot==22.5
-py-tgcalls[telethon]==2.3.3
+Telethon==1.45.0
+py-tgcalls[telethon]==3.0.1
+edge-tts>=7.0.0,<9.0.0
