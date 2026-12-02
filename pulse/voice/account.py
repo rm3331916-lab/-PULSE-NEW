@@ -4,6 +4,7 @@ from __future__ import annotations
 import inspect
 import logging
 import os
+import re
 import tempfile
 from pathlib import Path
 
@@ -35,7 +36,7 @@ class VoiceAccount:
             api_id = int(raw_id)
         except ValueError as exc:
             raise RuntimeError("API_ID must be numeric") from exc
-        if api_id <= 0 or len(api_hash) < 20:
+        if api_id <= 0 or not re.fullmatch(r"[0-9a-fA-F]{32}", api_hash):
             raise RuntimeError("API_ID or API_HASH format is invalid")
         return cls(api_id, api_hash, session)
 
