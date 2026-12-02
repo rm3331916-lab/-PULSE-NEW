@@ -10,7 +10,7 @@ PULSE is a Persian-first Telegram group bot. The current build includes a single
 - Player names link to Telegram profiles; public usernames appear beside names when available
 - `/voicetest` and `/voicestop` for administrator-only voice checks
 - Optional PULSE ACCOUNT using Telethon + PyTgCalls
-- Persian neural TTS through edge-tts
+- Persian neural TTS through edge-tts; public game questions can be spoken in the active group voice chat
 - FFmpeg installed by Nixpacks for media processing
 - Railway health endpoint and SQLite settings foundation
 
@@ -38,7 +38,7 @@ The Telegram Bot API cannot start a group voice chat on behalf of a personal acc
 
 ## Game panel behavior
 
-`/truthdare` creates one panel message. Mode, question count, delivery mode, join/leave, roster, start, turn choice, question refresh, completion, skip, and cancellation are all reflected by editing that same group message. In private delivery mode, only the question text is sent to the current player's DM; group controls remain in the single panel. Player names are profile links and usernames are shown when present.
+`/truthdare` creates one panel message. Mode, question count, delivery mode, join/leave, roster, start, turn choice, question refresh, completion, skip, and cancellation are all reflected by editing that same group message. In private delivery mode, only the question text is sent to the current player's DM and is not spoken aloud; group controls remain in the single panel. In group delivery mode, PULSE ACCOUNT speaks the question when voice is connected. Player names are profile links and usernames are shown when present.
 
 ## Run and test
 
