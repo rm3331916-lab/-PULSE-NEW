@@ -1,7 +1,11 @@
 """Commands for verifying PULSE ACCOUNT voice playback."""
+import logging
+
 from telegram import Update
 from telegram.constants import ChatType
 from telegram.ext import CommandHandler, ContextTypes
+
+log = logging.getLogger("PULSE.voice")
 
 
 async def voice_test_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -28,9 +32,8 @@ async def voice_test_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
         await account.speak_text(chat.id, "سلام! این صدای آزمایشی حساب پالس است. اگر این پیام را می‌شنوید، اتصال صوتی برقرار شده است.")
         await message.reply_text("درخواست پخش به PULSE ACCOUNT رسید. صدای گروه را بررسی کن.")
     except Exception as exc:
-        # Do not expose session details or credentials in chat.
         await message.reply_text(f"اتصال صوتی موفق نشد: {type(exc).__name__}. مطمئن شو ویس‌چت گروه فعال است و حساب شخصی عضو گروه است.")
-        context.application.logger.exception("Voice test failed", exc_info=exc)
+        log.exception("Voice test failed")
 
 
 def register_voice_handlers(application) -> None:
