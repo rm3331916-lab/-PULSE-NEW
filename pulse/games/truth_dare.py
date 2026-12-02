@@ -273,7 +273,6 @@ async def truthdare_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
         if not await _is_manager(update, context, game):
             await query.answer("این گزینه مخصوص مدیر بازی است.", show_alert=True); return
         await query.answer("نوبت بعدی")
-        await query.answer("ثبت شد." if action == "done" else "رد شد.")
         await _advance(chat_id, game, context); return
 
     if user.id != game.get("current_user"):
@@ -303,6 +302,7 @@ async def truthdare_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
     if action in ("done","skip"):
         if not game.get("current_question"):
             await query.answer("هنوز سؤالی انتخاب نشده.", show_alert=True); return
+        await query.answer("ثبت شد." if action == "done" else "رد شد.")
         await _advance(chat_id, game, context); return
 
     await query.answer("دکمه نامعتبر است.", show_alert=True)
