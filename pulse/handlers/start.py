@@ -1,5 +1,4 @@
 """Basic public commands."""
-
 from telegram import Update
 from telegram.ext import ContextTypes
 
@@ -19,6 +18,9 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             "/help - راهنما\n"
             "/id - شناسه کاربر و گفتگو\n"
             "/groupid - شناسه گروه\n"
-            "/owner - وضعیت مدیر اصلی\n\n"
-            "بازی‌ها و امکانات مدیریت گروه در مراحل بعدی اضافه می‌شوند."
+            "/owner - وضعیت مدیر اصلی\n"
+            "/truthdare - ساخت بازی حقیقت و جرأت\n"
+            "/voicetest - آزمایش صدای PULSE ACCOUNT (ویس‌چت باید فعال باشد)\n"
+            "/voicestop - توقف صدا و خروج حساب از ویس‌چت\n\n"
+            "تنظیمات، فهرست بازیکنان و کنترل‌های حقیقت‌وجرأت در یک پنل واحد انجام می‌شوند."
         )
