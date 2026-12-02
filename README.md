@@ -1,52 +1,58 @@
 # PULSE Telegram Bot
 
-PULSE is a Persian-first Telegram group bot with an optional user-account voice client.
+PULSE is a Persian-first Telegram group bot. The current build includes a single-message Truth or Dare game panel and an optional personal Telegram account for voice playback.
 
-## Current foundation
+## Included
 
-- Python 3.13 and `python-telegram-bot==22.5`
-- `/start`, `/help`, `/id`, `/groupid`, and owner-protected `/owner`
-- Railway-compatible health endpoint
-- SQLite settings foundation
-- Optional PULSE ACCOUNT integration using Telethon + PyTgCalls
-- Voice account is optional: the bot remains online if voice credentials are not configured
+- Python 3.13, python-telegram-bot 22.5
+- `/start`, `/help`, `/id`, `/groupid`, `/owner`
+- `/truthdare`: one group message is edited through setup, roster, and game turns
+- Player names link to Telegram profiles; public usernames appear beside names when available
+- `/voicetest` and `/voicestop` for administrator-only voice checks
+- Optional PULSE ACCOUNT using Telethon + PyTgCalls
+- Persian neural TTS through edge-tts
+- FFmpeg installed by Nixpacks for media processing
+- Railway health endpoint and SQLite settings foundation
 
 ## Railway variables
 
-Required:
-- `BOT_TOKEN` — Telegram bot token
+Required: `BOT_TOKEN`
 
-For PULSE ACCOUNT voice support:
+Optional: `OWNER_ID`
+
+PULSE ACCOUNT voice:
 - `API_ID` — numeric Telegram API ID
 - `API_HASH` — Telegram API hash
-- `TG_SESSION` — Telethon StringSession text generated for the same Telegram account
+- `TG_SESSION` — Telethon StringSession text for the personal account
 
-Optional:
-- `PORT` — supplied by Railway
-- `OWNER_ID` — numeric owner Telegram ID
+Never commit or share `BOT_TOKEN`, `API_HASH`, or `TG_SESSION`. Add them only to Railway Variables. A session string grants access to the Telegram account.
 
-Keep `TG_SESSION`, `API_HASH`, and `BOT_TOKEN` private. Add them only in Railway Variables; never commit them to GitHub or send them in chat. Anyone with the session string may be able to access the Telegram account.
+## Voice chat prerequisites
 
-## Run locally
+1. The personal PULSE ACCOUNT must be a member of the target Telegram group.
+2. A group voice chat must already be active and the account must be allowed to join/speak.
+3. Run `/voicetest` as a group administrator. PyTgCalls joins the active call as media playback starts.
+4. Use `/voicestop` to stop playback and leave the call.
+
+The Telegram Bot API cannot start a group voice chat on behalf of a personal account. This implementation does not claim to create a voice chat automatically. Voice startup failures are logged without taking down PULSE BOT.
+
+## Game panel behavior
+
+`/truthdare` creates one panel message. Mode, question count, delivery mode, join/leave, roster, start, turn choice, question refresh, completion, skip, and cancellation are all reflected by editing that same group message. In private delivery mode, only the question text is sent to the current player's DM; group controls remain in the single panel. Player names are profile links and usernames are shown when present.
+
+## Run and test
 
 ```bash
 python -m pip install -r requirements.txt
-BOT_TOKEN="your-token" python bot.py
+python bot.py
+python -m unittest discover -s tests -v
 ```
 
-Run tests with `python -m unittest discover -s tests`.
+Railway start command: `python bot.py`.
 
-## Railway
+## Current limits
 
-Start command: `python bot.py`. The bot and optional voice-account client currently start in the same service and event-loop lifecycle. Voice is not automatically joined to a group call yet; game handlers will call the voice bridge when those game features are added. The target group must already have an active voice chat for playback.
-
-Railway's ephemeral filesystem is not durable; before relying on SQLite for long-term game history, attach a Railway volume or migrate to PostgreSQL.
-
-## Build order
-
-1. Core configuration, commands, logging, storage, and health endpoint.
-2. PULSE ACCOUNT authentication and voice-call smoke test.
-3. Group permissions and admin tools.
-4. Independent game modules (Mafia, Truth-or-Dare, Guess Number, Tic-Tac-Toe, Cat & Mouse, Rock-Paper-Scissors, Fast Reaction).
-5. AI provider integration with a local fallback.
-6. Automated tests and Telegram group verification.
+- Voice playback needs a real Telegram account session and an already-running group call; it must be smoke-tested in the target group.
+- TTS requires outbound network access to edge-tts.
+- SQLite data on Railway's ephemeral filesystem is not durable unless a Railway volume is mounted.
+- Other legacy games (Mafia, Guess Number, Tic-Tac-Toe, Cat & Mouse, Rock-Paper-Scissors, Fast Reaction) are not yet registered in this new codebase.
