@@ -72,7 +72,7 @@ class VoiceAccount:
             raise ValueError("Text to speak cannot be empty")
         import edge_tts
 
-        previous = self._media_by_chat.pop(chat_id, None)
+        previous = self._media_by_chat.get(chat_id)
         if previous:
             try:
                 await self.stop_audio(chat_id)
