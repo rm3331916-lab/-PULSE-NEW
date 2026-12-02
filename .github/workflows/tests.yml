@@ -15,5 +15,5 @@ jobs:
         with:
           python-version: "3.13"
       - run: python -m pip install -r requirements.txt
-      - run: python -m compileall -q bot.py pulse tests
+      - run: python -m compileall -q bot.py pulse group_manager tests
       - run: python -m unittest discover -s tests -v
