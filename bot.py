@@ -11,6 +11,8 @@ from pulse.handlers.admin import group_id_command
 from pulse.handlers.owner import owner_command
 from pulse.health import start_health_server
 from pulse.voice import VoiceAccount
+from pulse.voice.handlers import register_voice_handlers
+from pulse.games.truth_dare import register_handlers as register_truth_dare_handlers
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(name)s | %(message)s")
 logger = logging.getLogger("PULSE")
@@ -70,6 +72,8 @@ def main() -> None:
     application.add_handler(CommandHandler("id", id_command))
     application.add_handler(CommandHandler("groupid", group_id_command))
     application.add_handler(CommandHandler("owner", owner_command))
+    register_voice_handlers(application)
+    register_truth_dare_handlers(application)
     logger.info("PULSE starting")
     try:
         application.run_polling(allowed_updates=Update.ALL_TYPES)
