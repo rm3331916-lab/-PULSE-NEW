@@ -203,43 +203,70 @@ async def truthdare_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
         await edit_panel(context.bot, chat_id, game["panel_id"], "❌ بازی لغو شد.")
         return
 
-    if game["phase"] == "setup":
+    # Setup is a three-stage flow. Handle each stage separately so callbacks
+    # from the count and delivery keyboards are not rejected as "out of stage".
+    if game["phase"] in ("setup", "count", "delivery"):
         if user.id != game["owner_id"]:
             await query.answer("فقط سازنده پنل تنظیمات را تغییر می‌دهد.", show_alert=True)
             return
-        if action == "m" and len(parts) == 3 and parts[2] in QUESTIONS:
-            game["mode"] = parts[2]
-            game["phase"] = "count"
-            await query.answer()
-            await edit_panel(context.bot, chat_id, game["panel_id"], "تعداد سؤال برای هر بازیکن را انتخاب کن:", _count_keyboard())
-            return
-        if action == "c" and len(parts) == 3:
-            try: count = int(parts[2])
-            except ValueError: count = 0
-            if count not in COUNTS:
-                await query.answer("تعداد نامعتبر است.", show_alert=True); return
-            game["count"] = count
-            game["phase"] = "delivery"
-            await query.answer()
-            await edit_panel(context.bot, chat_id, game["panel_id"], "سؤال‌ها کجا ارسال شوند؟", _delivery_keyboard())
-            return
-        if action == "back" and len(parts) == 3:
-            if parts[2] == "m":
-                game["phase"] = "setup"
-                await query.answer()
-                await edit_panel(context.bot, chat_id, game["panel_id"], "حالت بازی را انتخاب کن:", _setup_keyboard())
-            elif parts[2] == "c":
+
+        if game["phase"] == "setup":
+            if action == "m" and len(parts) == 3 and parts[2] in QUESTIONS:
+                game["mode"] = parts[2]
                 game["phase"] = "count"
                 await query.answer()
-                await edit_panel(context.bot, chat_id, game["panel_id"], "تعداد سؤال را انتخاب کن:", _count_keyboard())
-            return
-        if action == "d" and len(parts) == 3 and parts[2] in ("private","group"):
-            game["delivery"] = parts[2]
-            game["phase"] = "lobby"
-            await query.answer()
-            game["progress"] = {p.id: 0 for p in game["players"]}
-            await edit_panel(context.bot, chat_id, game["panel_id"], _lobby_text(game), _lobby_keyboard())
-            return
+                await edit_panel(
+                    context.bot, chat_id, game["panel_id"],
+                    "تعداد سؤال برای هر بازیکن را انتخاب کن:", _count_keyboard()
+                )
+                return
+
+        elif game["phase"] == "count":
+            if action == "c" and len(parts) == 3:
+                try:
+                    count = int(parts[2])
+                except ValueError:
+                    count = 0
+                if count not in COUNTS:
+                    await query.answer("تعداد نامعتبر است.", show_alert=True)
+                    return
+                game["count"] = count
+                game["phase"] = "delivery"
+                await query.answer()
+                await edit_panel(
+                    context.bot, chat_id, game["panel_id"],
+                    "سؤال‌ها کجا ارسال شوند؟", _delivery_keyboard()
+                )
+                return
+            if action == "back" and len(parts) == 3 and parts[2] == "m":
+                game["phase"] = "setup"
+                await query.answer()
+                await edit_panel(
+                    context.bot, chat_id, game["panel_id"],
+                    "حالت بازی را انتخاب کن:", _setup_keyboard()
+                )
+                return
+
+        elif game["phase"] == "delivery":
+            if action == "d" and len(parts) == 3 and parts[2] in ("private", "group"):
+                game["delivery"] = parts[2]
+                game["phase"] = "lobby"
+                game["progress"] = {p.id: 0 for p in game["players"]}
+                await query.answer()
+                await edit_panel(
+                    context.bot, chat_id, game["panel_id"],
+                    _lobby_text(game), _lobby_keyboard()
+                )
+                return
+            if action == "back" and len(parts) == 3 and parts[2] == "c":
+                game["phase"] = "count"
+                await query.answer()
+                await edit_panel(
+                    context.bot, chat_id, game["panel_id"],
+                    "تعداد سؤال را انتخاب کن:", _count_keyboard()
+                )
+                return
+
         await query.answer("این انتخاب در این مرحله در دسترس نیست.", show_alert=True)
         return
 
