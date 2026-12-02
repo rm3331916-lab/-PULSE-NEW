@@ -36,5 +36,29 @@ async def voice_test_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
         log.exception("Voice test failed")
 
 
+async def voice_stop_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    message, chat, user = update.effective_message, update.effective_chat, update.effective_user
+    if not message or not chat or not user:
+        return
+    try:
+        member = await context.bot.get_chat_member(chat.id, user.id)
+    except Exception:
+        await message.reply_text("نتوانستم دسترسی شما را بررسی کنم.")
+        return
+    if member.status not in ("administrator", "creator"):
+        await message.reply_text("فقط مدیر گروه می‌تواند پخش صوتی را متوقف کند.")
+        return
+    account = context.application.bot_data.get("voice_account")
+    if account is None or not account.started:
+        await message.reply_text("PULSE ACCOUNT متصل نیست.")
+        return
+    try:
+        await account.stop_audio(chat.id)
+        await message.reply_text("پخش صوتی متوقف شد و حساب از ویس‌چت خارج شد.")
+    except Exception as exc:
+        await message.reply_text(f"توقف صدا ناموفق بود: {type(exc).__name__}.")
+
+
 def register_voice_handlers(application) -> None:
     application.add_handler(CommandHandler("voicetest", voice_test_command))
+    application.add_handler(CommandHandler("voicestop", voice_stop_command))
