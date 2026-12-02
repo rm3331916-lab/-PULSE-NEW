@@ -177,7 +177,6 @@ async def truthdare_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
     query = update.callback_query
     if not query or not query.message or not query.from_user:
         return
-    await query.answer()
     chat_id, user = query.message.chat.id, query.from_user
     game = GAMES.get(chat_id)
     if not game or game["panel_id"] != query.message.message_id:
@@ -190,6 +189,7 @@ async def truthdare_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
         if not await _is_manager(update, context, game):
             await query.answer("فقط سازنده یا ادمین گروه می‌تواند لغو کند.", show_alert=True)
             return
+        await query.answer("بازی لغو شد.")
         GAMES.pop(chat_id, None)
         await edit_panel(context.bot, chat_id, game["panel_id"], "❌ بازی لغو شد.")
         return
@@ -201,6 +201,7 @@ async def truthdare_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
         if action == "m" and len(parts) == 3 and parts[2] in QUESTIONS:
             game["mode"] = parts[2]
             game["phase"] = "count"
+            await query.answer()
             await edit_panel(context.bot, chat_id, game["panel_id"], "تعداد سؤال برای هر بازیکن را انتخاب کن:", _count_keyboard())
             return
         if action == "c" and len(parts) == 3:
@@ -210,19 +211,23 @@ async def truthdare_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
                 await query.answer("تعداد نامعتبر است.", show_alert=True); return
             game["count"] = count
             game["phase"] = "delivery"
+            await query.answer()
             await edit_panel(context.bot, chat_id, game["panel_id"], "سؤال‌ها کجا ارسال شوند؟", _delivery_keyboard())
             return
         if action == "back" and len(parts) == 3:
             if parts[2] == "m":
                 game["phase"] = "setup"
+                await query.answer()
                 await edit_panel(context.bot, chat_id, game["panel_id"], "حالت بازی را انتخاب کن:", _setup_keyboard())
             elif parts[2] == "c":
                 game["phase"] = "count"
+                await query.answer()
                 await edit_panel(context.bot, chat_id, game["panel_id"], "تعداد سؤال را انتخاب کن:", _count_keyboard())
             return
         if action == "d" and len(parts) == 3 and parts[2] in ("private","group"):
             game["delivery"] = parts[2]
             game["phase"] = "lobby"
+            await query.answer()
             game["progress"] = {p.id: 0 for p in game["players"]}
             await edit_panel(context.bot, chat_id, game["panel_id"], _lobby_text(game), _lobby_keyboard())
             return
@@ -237,6 +242,7 @@ async def truthdare_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
         if len(game["players"]) >= MAX_PLAYERS:
             await query.answer("ظرفیت تکمیل است.", show_alert=True); return
         game["players"].append(user); game["progress"][user.id] = 0
+        await query.answer("به بازی پیوستی.")
         await edit_panel(context.bot, chat_id, game["panel_id"], _lobby_text(game), _lobby_keyboard())
         return
 
@@ -246,6 +252,7 @@ async def truthdare_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
         if user.id == game["owner_id"]:
             await query.answer("سازنده باید بازی را لغو کند.", show_alert=True); return
         game["players"] = [p for p in game["players"] if p.id != user.id]
+        await query.answer("از بازی خارج شدی.")
         game["progress"].pop(user.id, None)
         await edit_panel(context.bot, chat_id, game["panel_id"], _lobby_text(game), _lobby_keyboard())
         return
@@ -256,6 +263,7 @@ async def truthdare_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
         if game["started"] or len(game["players"]) < 2:
             await query.answer("برای شروع حداقل دو بازیکن لازم است.", show_alert=True); return
         random.shuffle(game["players"]); game["started"] = True; game["phase"] = "playing"; game["turn"] = 0
+        await query.answer("بازی شروع شد.")
         await _next_turn(chat_id, game, context); return
 
     if not game["started"]:
@@ -264,6 +272,8 @@ async def truthdare_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
     if action == "next":
         if not await _is_manager(update, context, game):
             await query.answer("این گزینه مخصوص مدیر بازی است.", show_alert=True); return
+        await query.answer("نوبت بعدی")
+        await query.answer("ثبت شد." if action == "done" else "رد شد.")
         await _advance(chat_id, game, context); return
 
     if user.id != game.get("current_user"):
@@ -276,6 +286,7 @@ async def truthdare_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
         if not available:
             game["used"].clear(); available = pool[:]
         game["current_question"] = random.choice(available); game["used"].add(game["current_question"])
+        await query.answer()
         await _ask(chat_id, game, context); return
 
     if action == "new":
@@ -286,6 +297,7 @@ async def truthdare_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
         if not available:
             game["used"].clear(); available = pool[:]
         game["current_question"] = random.choice(available); game["used"].add(game["current_question"])
+        await query.answer()
         await _ask(chat_id, game, context); return
 
     if action in ("done","skip"):
