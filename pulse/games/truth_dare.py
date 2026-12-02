@@ -10,6 +10,7 @@ from telegram.ext import Application, CallbackQueryHandler, CommandHandler, Cont
 from telegram.error import Forbidden, BadRequest
 
 from .panel import edit_panel, player_label, player_list
+from pulse.voice.bridge import speak_game_text
 
 log = logging.getLogger("PULSE.games.truth_dare")
 MAX_PLAYERS = 10
@@ -171,6 +172,14 @@ async def _ask(chat_id: int, game, context):
             log.warning("Private delivery unavailable for user_id=%s", player.id)
             body = "⚠️ ارسال خصوصی ممکن نشد؛ سؤال در همین گروه نمایش داده می‌شود.\n\n" + body
     await edit_panel(context.bot, chat_id, game["panel_id"], body, _question_keyboard())
+    # Public questions may be spoken by PULSE ACCOUNT; private questions are never voiced in the group.
+    if game["delivery"] == "group":
+        account = context.application.bot_data.get("voice_account")
+        if account is not None and account.started:
+            try:
+                await speak_game_text(context.application, chat_id, question)
+            except Exception:
+                log.exception("Voice playback failed; the game will continue without audio")
 
 
 async def truthdare_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
