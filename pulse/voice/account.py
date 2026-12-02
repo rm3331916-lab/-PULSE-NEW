@@ -92,11 +92,13 @@ class VoiceAccount:
             raise
 
     async def stop_audio(self, chat_id: int) -> None:
-        if self.calls is not None and self.started:
-            await _await_if_needed(self.calls.leave_call(chat_id))
-        path = self._media_by_chat.pop(chat_id, None)
-        if path:
-            Path(path).unlink(missing_ok=True)
+        try:
+            if self.calls is not None and self.started:
+                await _await_if_needed(self.calls.leave_call(chat_id))
+        finally:
+            path = self._media_by_chat.pop(chat_id, None)
+            if path:
+                Path(path).unlink(missing_ok=True)
 
     async def close(self) -> None:
         if self.calls is not None:
