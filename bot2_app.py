@@ -218,7 +218,6 @@ async def is_channel_member(user_id: int, bot) -> bool:
 async def channel_join_prompt(message) -> None:
     keyboard = InlineKeyboardMarkup([[InlineKeyboardButton("عضویت در کانال PULSE", url=CHANNEL_JOIN_URL)]])
     await message.reply_text("برای استفاده از دستورات مدیریتی ربات، ابتدا باید عضو کانال رسمی PULSE شوی.", reply_markup=keyboard)
-
 async def require_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
     if not await is_group_admin(update, context):
         return False
@@ -248,15 +247,20 @@ def panel_footer(rows: list[list[InlineKeyboardButton]], back: str | None = "pan
     rows.append(nav)
     return InlineKeyboardMarkup(rows)
 def main_keyboard(owner: bool = False) -> InlineKeyboardMarkup:
+    # Rebuilt entry panel: only sections with a real route are exposed.
     rows = [
-        [InlineKeyboardButton(fancy_button_label("مدیریت گروه"), callback_data="panel:group"), InlineKeyboardButton(fancy_button_label("تنظیمات"), callback_data="panel:settings")],
-        [InlineKeyboardButton(fancy_button_label("امنیت و ضداسپم"), callback_data="panel:security"), InlineKeyboardButton(fancy_button_label("مدیران و دسترسی‌ها"), callback_data="panel:admins")],
-        [InlineKeyboardButton(fancy_button_label("اعضا و فیلترها"), callback_data="panel:members"), InlineKeyboardButton(fancy_button_label("گزارش و آمار"), callback_data="panel:stats")],
-        [InlineKeyboardButton(fancy_button_label("اشتراک"), callback_data="panel:subscription"), InlineKeyboardButton(fancy_button_label("پشتیبانی"), callback_data="panel:support")],
+        [InlineKeyboardButton(fancy_button_label("لیست ها"), callback_data="panel:lists:1"),
+         InlineKeyboardButton(fancy_button_label("DIGIANTI"), callback_data="panel:digianti")],
+        [InlineKeyboardButton(fancy_button_label("تنظیمات"), callback_data="panel:settings"),
+         InlineKeyboardButton(fancy_button_label("راهنما"), callback_data="panel:help")],
+        [InlineKeyboardButton(fancy_button_label("پشتیبانی"), callback_data="panel:support"),
+         InlineKeyboardButton(fancy_button_label("سخنگو و فان"), callback_data="panel:speaker")],
+        [InlineKeyboardButton(fancy_button_label("تایید و بستن"), callback_data="panel:close")],
     ]
     if owner:
         rows.insert(0, [InlineKeyboardButton(fancy_button_label("پنل مالک ربات"), callback_data="panel:owner")])
-    return panel_footer(rows, back=None)
+    return InlineKeyboardMarkup(rows)
+
 def toggle(v: int) -> str:
     """Show enabled settings with a filled star and disabled settings with an empty star."""
     return "★" if v else "☆"
@@ -437,8 +441,7 @@ async def show_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     body = (
         f"🔸نام کاربر : <a href=\"tg://user?id={target.id}\">{name}</a>\n"
         f"🔸مقام : {html.escape(role)} ✈️\n"
-        f"🔸ایدی عددی : <code>{target.id}</code>\n"
-        f"🔸لقب کاربر : {html.escape(custom_title)}\n"
+        f"🔸ایدی عددی : <code>{target.id}</code>\n"        f"🔸لقب کاربر : {html.escape(custom_title)}\n"
         f"🔹شناسه گروه : <code>{chat.id}</code>\n\n"
         f"─┅━ آمار کاربر ━┅─\n\n"
         f"📄پیام های امروز : {today_row[0]} عدد\n"
@@ -657,8 +660,7 @@ async def render_stats(chat_id: int, actor, context: ContextTypes.DEFAULT_TYPE,
     return body, stats_keyboard(view,page), title
 
 
-async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section: str) -> None:
-    chat = update.effective_chat
+async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section: str) -> None:    chat = update.effective_chat
     if not chat: return
     gid = chat.id
     s = settings(gid) if chat.type in (ChatType.GROUP, ChatType.SUPERGROUP) else {}
@@ -666,9 +668,47 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
     if section == "home":
         text = panel_header("پنل مدیریت PULSE", update, "بخش موردنظر را انتخاب کن.")
         markup = main_keyboard(owner)
+    elif section.startswith("lists"):
+        page = 2 if section.endswith("2") else 1
+        if page == 1:
+            labels = ["پیکربندی", "22:50", "مالكين 1", "مدیران", "اعضای ویژه", "لیست اخطار",
+                      "بن شده ها", "سکوت شده ها", "فعالیت مدیران"]
+            callbacks = ["do:permissions", "do:filters", "do:admins", "do:admins", "do:admins",
+                         "do:warnings", "do:banned", "do:muted", "do:admins"]
+        else:
+            labels = ["اشتراک لینک", "قوانین گروه", "اعضا معاف از جوین", "اطلاعات تکمیلی",
+                      "آمار چت", "آمار ادد", "لیست تک", "اعضا معاف از ادد", "ورود ممنوع", "فیلتر کلمات"]
+            callbacks = ["do:invite", "do:permissions", "do:exempt_join", "do:group_info",
+                         "panel:stats", "do:added_stats", "do:admins", "do:exempt_add",
+                         "do:banned", "do:filters"]
+        rows = [[InlineKeyboardButton(fancy_button_label(labels[i]), callback_data=callbacks[i])] for i in range(len(labels))]
+        rows.append([InlineKeyboardButton(fancy_button_label("صفحه قبل" if page == 2 else "صفحه بعد"),
+                                           callback_data=f"panel:lists:{1 if page == 2 else 2}")])
+        text = panel_header("لیست ها | صفحه " + str(page), update)
+        markup = panel_footer(rows)
+    elif section == "digianti":
+        text = panel_header("DIGIANTI", update,
+            "این بخش در نسخه فعلی به سرویس یا قابلیت مشخصی متصل نیست؛ برای جلوگیری از دکمه نمایشی، فعلاً فقط وضعیت را نشان می‌دهد.")
+        markup = panel_footer([])
+    elif section == "speaker":
+        s = settings(gid) if chat.type in (ChatType.GROUP, ChatType.SUPERGROUP) else {}
+        nickname = s.get("bot_nickname") or "ثبت نشده"
+        text = panel_header("سخنگو و فان", update,
+            f"لقب ربات: {nickname}\\nچت خودکار: غیر فعال\\nحالت خودکار: متغییر\\nکلمات خودکار: از ربات\\nزمان خودکار: 3 دقیقه\\nچت واکنشی: غیر فعال\\nکلمات واکنشی: از ربات\\nزمان واکنشی: 20 ثانیه\\n\\nپخش صوتی PULSE ACCOUNT فقط پس از اتصال حساب صوتی و ویس‌چت فعال می‌شود.")
+        markup = panel_footer([[InlineKeyboardButton(fancy_button_label("تنظیم لقب ربات"), callback_data="panel:nickname")],
+                               [InlineKeyboardButton(fancy_button_label("آزمایش اتصال صدا"), callback_data="panel:voice")]])
+    elif section == "help":
+        text = panel_header("راهنما", update, "متن نهایی راهنما هنوز طبق درخواست مالک تنظیم نشده است. راهنمای فعلی از دستور /help در دسترس است.")
+        markup = panel_footer([[InlineKeyboardButton(fancy_button_label("بازکردن راهنمای فعلی"), callback_data="help:0")]])
     elif section == "group":
         text = panel_header("مدیریت گروه", update)
         markup = panel_footer([[InlineKeyboardButton(fancy_button_label("تنظیمات گروه"), callback_data="panel:settings"), InlineKeyboardButton(fancy_button_label("امنیت و ضداسپم"), callback_data="panel:security")], [InlineKeyboardButton(fancy_button_label("مدیران و دسترسی‌ها"), callback_data="panel:admins"), InlineKeyboardButton(fancy_button_label("اعضا و فیلترها"), callback_data="panel:members")], [InlineKeyboardButton(fancy_button_label("گزارش و آمار"), callback_data="panel:stats")]])
+    elif section == "nickname":
+        text = panel_header("لقب ربات", update, "برای تغییر در گروه بنویس: لقب ربات متن دلخواه")
+        markup = panel_footer([])
+    elif section == "voice":
+        text = panel_header("وضعیت صدا", update, "برای آزمایش واقعی از دستور /voicetest استفاده کن. اتصال حساب صوتی هنوز باید در Railway بررسی شود.")
+        markup = panel_footer([])
     elif section == "settings":
         text = panel_header("تنظیمات گروه", update)
         markup = panel_footer([[InlineKeyboardButton(fancy_button_label(f"{toggle(s.get('welcome',1))}خوشامدگویی:"), callback_data="toggle:welcome:settings"), InlineKeyboardButton(fancy_button_label(f"{toggle(s.get('anti_spam',1))}ضداسپم:"), callback_data="toggle:anti_spam:settings")], [InlineKeyboardButton(fancy_button_label(f"{toggle(s.get('anti_flood',1))}ضدسیل:"), callback_data="toggle:anti_flood:settings"), InlineKeyboardButton(fancy_button_label(f"{toggle(s.get('lock_links',0))}قفل لینک:"), callback_data="toggle:lock_links:settings")], [InlineKeyboardButton(fancy_button_label(f"{toggle(s.get('lock_forward',0))}قفل فوروارد:"), callback_data="toggle:lock_forward:settings")]])
@@ -877,8 +917,7 @@ async def resolve_target(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         return (await context.bot.get_chat_member(chat.id, user_id)).user
     except TelegramError:
-        with db() as c:
-            row = c.execute("SELECT user_id,username,full_name FROM seen_members WHERE chat_id=? AND user_id=?",
+        with db() as c:            row = c.execute("SELECT user_id,username,full_name FROM seen_members WHERE chat_id=? AND user_id=?",
                             (chat.id,user_id)).fetchone()
         if not row: return None
         from telegram import User
@@ -1097,8 +1136,7 @@ async def preinstall_gate(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         return
     if await is_group_installed(chat.id):
         if user and message and message.text and (message.text.startswith("/") or resolve_text_alias(message.text) is not None):
-            try:
-                member = await context.bot.get_chat_member(chat.id, user.id)
+            try:                member = await context.bot.get_chat_member(chat.id, user.id)
                 admin_sender = member.status in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER) or is_owner(user.id)
             except TelegramError:
                 admin_sender = False
@@ -1317,8 +1355,7 @@ def register_handlers(application: Application) -> None:
         ("grant", grant_command), ("revoke", revoke_command),
     ]
     for name, callback in handlers:
-        application.add_handler(CommandHandler(name, callback))
-    application.add_handler(
+        application.add_handler(CommandHandler(name, callback))    application.add_handler(
         MessageHandler(filters.TEXT & filters.Regex(r"(?i)^ربات$"), bot_keyword_handler),
         group=0,
     )
