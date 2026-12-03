@@ -686,13 +686,32 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
     elif section.startswith("lists"):
         page = 2 if section.endswith("2") else 1
         if page == 1:
-            labels = ["مدیران", "لیست اخطار", "فیلتر کلمات", "آمار چت", "دسترسی ربات"]
-            callbacks = ["do:admins", "do:warnings", "do:filters", "panel:stats", "do:permissions"]
+            entries = [
+                ("پیکربندی", "do:config"),
+                ("22:50", "do:night_mode"),
+                ("مالكين 1", "do:owners"),
+                ("مدیران", "do:admins"),
+                ("اعضای ویژه", "do:special_members"),
+                ("لیست اخطار", "do:warnings"),
+                ("بن شده ها", "do:banned"),
+                ("سکوت شده ها", "do:muted"),
+                ("فعالیت مدیران", "stats:view:admins"),
+            ]
         else:
-            labels = ["اشتراک لینک", "اطلاعات تکمیلی", "آمار چت", "فیلتر کلمات"]
-            callbacks = ["do:invite", "do:group_info", "panel:stats", "do:filters"]
+            entries = [
+                ("اشتراک لینک", "do:invite"),
+                ("قوانین گروه", "do:rules"),
+                ("اعضا معاف از جوين", "do:join_exempt"),
+                ("اطلاعات تکمیلی", "do:group_info"),
+                ("آمار چت", "stats:home"),
+                ("آمار ادد", "do:add_stats"),
+                ("لیست تک", "do:single_list"),
+                ("اعضا معاف از ادد", "do:add_exempt"),
+                ("ورود ممنوع", "do:blocked_join"),
+                ("فیلتر کلمات", "do:filters"),
+            ]
         rows = [[InlineKeyboardButton(fancy_button_label(label), callback_data=callback)]
-                for label, callback in zip(labels, callbacks)]
+                for label, callback in entries]
         rows.append([InlineKeyboardButton(fancy_button_label("صفحه قبل" if page == 2 else "صفحه بعد"),
                                           callback_data=f"panel:lists:{1 if page == 2 else 2}")])
         text = panel_header("لیست ها | صفحه " + str(page), update)
@@ -930,7 +949,39 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 await q.answer("فقط مالک ربات.", show_alert=True); return
             with db() as c:
                 rows = c.execute("SELECT chat_id,title FROM group_settings ORDER BY title LIMIT 40").fetchall()
-            body = "گروه‌های ثبت‌شده:\n" + ("\n".join(f"• {r['title'] or 'بدون عنوان'} — {r['chat_id']}" for r in rows) or "گروهی ثبت نشده است.")
+            body = "گروه‌های ثبت‌شده:\\n" + ("\\n".join(f"• {r['title'] or 'بدون عنوان'} — {r['chat_id']}" for r in rows) or "گروهی ثبت نشده است.")
+        elif action in ("banned", "muted"):
+            body = ("فهرست کامل اعضای مسدودشده از Bot API فعلی تلگرام قابل دریافت نیست؛ "
+                    "این ربات هنوز فهرست محلی قابل اتکایی از این عملیات نگه نمی‌دارد.")
+        elif action == "add_stats":
+            if chat:
+                with db() as c:
+                    row = c.execute("SELECT COUNT(*) AS total FROM invited_members WHERE chat_id=?", (chat.id,)).fetchone()
+                    top = c.execute(
+                        "SELECT inviter_id,COUNT(*) AS total FROM invited_members WHERE chat_id=? "
+                        "GROUP BY inviter_id ORDER BY total DESC LIMIT 10", (chat.id,)
+                    ).fetchall()
+                body = "آمار ادد ثبت‌شده توسط ربات\\nمجموع اعضای ثبت‌شده: " + str(row["total"])
+                for item in top:
+                    body += f"\\n• شناسه {item['inviter_id']}: {item['total']} عضو"
+                if not top:
+                    body += "\\nهنوز داده‌ای ثبت نشده است."
+            else:
+                body = "این گزینه را داخل گروه اجرا کنید."
+        elif action in ("config", "night_mode", "owners", "special_members",
+                        "rules", "join_exempt", "single_list", "add_exempt", "blocked_join"):
+            explanations = {
+                "config": "فهرست پیکربندی پیشرفته هنوز به تنظیمات واقعی متصل نشده است.",
+                "night_mode": "گزینه 22:50 در حال حاضر در کد، زمان‌بندی یا وضعیت ذخیره‌شده‌ای ندارد.",
+                "owners": "اطلاعات «مالكين 1» در ساختار فعلی پایگاه داده تعریف نشده است.",
+                "special_members": "فهرست اعضای ویژه هنوز در پایگاه داده ثبت نمی‌شود.",
+                "rules": "قوانین گروه هنوز در پایگاه داده این نسخه ذخیره نشده است.",
+                "join_exempt": "فهرست معافیت جوین هنوز پیاده‌سازی نشده است.",
+                "single_list": "لیست تک هنوز تعریف و ذخیره‌سازی نشده است.",
+                "add_exempt": "فهرست معافیت ادد هنوز پیاده‌سازی نشده است.",
+                "blocked_join": "فهرست ورود ممنوع هنوز در پایگاه داده ثبت نمی‌شود.",
+            }
+            body = explanations[action]
         else:
             body = "درخواست ناشناخته."
         await q.answer()
