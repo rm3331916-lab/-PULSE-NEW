@@ -25,3 +25,34 @@ class PersianTextAliasTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PanelNavigationTests(unittest.TestCase):
+    def test_help_has_four_pages(self):
+        from bot2_app import HELP_PAGES
+        self.assertEqual(len(HELP_PAGES), 4)
+
+    def test_help_page_zero_has_next_and_close(self):
+        from bot2_app import help_keyboard
+        callbacks = [button.callback_data for row in help_keyboard(0).inline_keyboard for button in row]
+        self.assertIn("help:1", callbacks)
+        self.assertIn("help:close", callbacks)
+        self.assertNotIn("help:-1", callbacks)
+
+    def test_middle_help_page_has_previous_and_next(self):
+        from bot2_app import help_keyboard
+        callbacks = [button.callback_data for row in help_keyboard(1).inline_keyboard for button in row]
+        self.assertIn("help:0", callbacks)
+        self.assertIn("help:2", callbacks)
+
+    def test_last_help_page_has_previous_and_close(self):
+        from bot2_app import HELP_PAGES, help_keyboard
+        callbacks = [button.callback_data for row in help_keyboard(len(HELP_PAGES)-1).inline_keyboard for button in row]
+        self.assertIn("help:2", callbacks)
+        self.assertIn("help:close", callbacks)
+        self.assertNotIn("help:4", callbacks)
+
+    def test_every_management_footer_has_close(self):
+        from bot2_app import panel_footer
+        callbacks = [button.callback_data for row in panel_footer([]).inline_keyboard for button in row]
+        self.assertIn("panel:close", callbacks)
