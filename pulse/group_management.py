@@ -576,7 +576,7 @@ def is_bot_call(text: str) -> bool:
     """Recognize short, direct calls to the bot without matching ordinary sentences."""
     value = (text or "").strip().casefold()
     value = re.sub(r"[؟?!،,.…]+$", "", value).strip()
-    value = re.sub(r"\\s+", " ", value)
+    value = re.sub(r"\s+", " ", value)
     return value in {
         "ربات", "ای ربات", "هی ربات", "سلام ربات", "ربات جان",
         "ربات عزیز", "ربات بیداری", "ربات هستی",
