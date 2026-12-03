@@ -134,8 +134,6 @@ async def chat_role(context: ContextTypes.DEFAULT_TYPE, chat_id: int, user_id: i
 
 
 async def is_chat_owner(context: ContextTypes.DEFAULT_TYPE, chat_id: int, user_id: int) -> bool:
-    if user_id == OWNER_ID:
-        return True
     return await chat_role(context, chat_id, user_id) == ChatMemberStatus.OWNER
 
 
@@ -786,7 +784,7 @@ async def handle_chat_member(update: Update, context: ContextTypes.DEFAULT_TYPE)
                   (chat_id,target.id,target.username,target.full_name,now_utc().isoformat(),now_utc().isoformat()))
                 c.commit()
         return
-    if actor.is_bot or actor.id==OWNER_ID or actor.id==target.id:
+    if actor.is_bot or actor.id==target.id:
         return
     path=context.application.bot_data["bot2_management_db"]
     if not await is_admin(context,chat_id,actor.id):
