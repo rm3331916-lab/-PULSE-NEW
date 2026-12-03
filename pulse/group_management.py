@@ -503,7 +503,7 @@ async def send_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, page: s
                          [button("یک‌ساله","gm:plan:12")],
                          [button("بازگشت","gm:settings")],close_row()])
     elif page == "help":
-        text="𓆩 راهنما 𓆪\n/panel پنل\nتنظیمات، لینک، آمار، پاکسازی، پیکربندی\nبرای بن، کیک، سکوت و حذف روی پیام کاربر ریپلای کنید."
+        text="𓆩 راهنما 𓆪\nبرای باز کردن پنل، کلمهٔ «پنل» را بفرستید.\nتنظیمات، لینک، آمار، پاکسازی و پیکربندی از دکمه‌های پنل در دسترس هستند.\nبرای مدیریت عضو، روی پیام او پاسخ دهید."
         markup=keyboard([[button("بازگشت","gm:home")],close_row()])
     elif page == "support":
         text="𓆩 پشتیبانی PULSE 𓆪\nبرای درخواست اشتراک یا گزارش مشکل با مالک ربات تماس بگیرید."
@@ -513,9 +513,8 @@ async def send_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, page: s
         text, markup = "بخش پیدا نشد.", keyboard([[button("بازگشت","gm:home")]])
     opener = update.effective_user
     if opener:
-        display_name = html.escape(opener.full_name or "مدیر")
-        username = f" (@{html.escape(opener.username)})" if opener.username else ""
-        header = f'<a href="tg://user?id={opener.id}">{display_name}{username}</a>'
+        label = f"@{html.escape(opener.username)}" if opener.username else "بدون یوزرنیم"
+        header = f'<a href="tg://user?id={opener.id}">{label}</a>'
         text = f"{header}\n\n{text}"
     if edit and update.callback_query:
         await update.callback_query.edit_message_text(text, reply_markup=markup, parse_mode="HTML")
@@ -572,6 +571,11 @@ async def admin_stats_text(path: str, chat_id: int, bot) -> str:
 
 
 async def group_panel_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await require_permission(update, context, "manage"):
+        return
+    await send_panel(update, context, "home")
+
+async def group_panel_text_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not await require_permission(update, context, "manage"):
         return
     await send_panel(update, context, "home")
@@ -1214,6 +1218,10 @@ def register_management_handlers(app: Application, db_path: str) -> None:
     app.bot_data["bot2_management_db"]=db_path
     # This group runs before the older fallback handlers in bot2_app.py.
     app.add_handler(CommandHandler("panel",group_panel_command),group=-1)
+    app.add_handler(MessageHandler(
+        filters.ChatType.GROUPS & filters.Regex(re.compile(r"^\\s*پنل\\s*$")),
+        group_panel_text_command
+    ), group=-1)
     app.add_handler(CommandHandler("mute",group_mute_command),group=-1)
     app.add_handler(MessageHandler(filters.ChatType.GROUPS & filters.ALL & ~filters.StatusUpdate.ALL,
                                    moderation_and_text_handler),group=-3)
