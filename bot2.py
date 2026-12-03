@@ -47,7 +47,7 @@ async def show_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 def main() -> None:
-    token = os.getenv("BOT2_TOKEN")
+    token = os.getenv("BOT2_TOKEN") or os.getenv("BOT_TOKEN")
     if not token:
         raise RuntimeError(
             "BOT2_TOKEN is missing. Add the second bot token in Railway Variables."
