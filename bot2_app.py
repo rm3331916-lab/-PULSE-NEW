@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import html
 import logging
 import os
 import re
@@ -161,55 +162,43 @@ async def require_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> b
         await update.effective_message.reply_text("این دستور فقط برای مدیران گروه فعال است.")
     return False
 
+def panel_actor(update: Update) -> str:
+    user = update.effective_user
+    if not user:
+        return "درخواست توسط: کاربر"
+    name = html.escape(user.full_name or "کاربر")
+    return f'درخواست توسط: <a href="tg://user?id={user.id}">{name}</a>'
+def panel_header(title: str, update: Update, hint: str = "") -> str:
+    result = f"<b>{html.escape(title)}</b>\n{panel_actor(update)}"
+    return result + (f"\n\n{html.escape(hint)}" if hint else "")
+def panel_footer(rows: list[list[InlineKeyboardButton]], back: str | None = "panel:home") -> InlineKeyboardMarkup:
+    nav = []
+    if back:
+        nav.append(InlineKeyboardButton("بازگشت", callback_data=back))
+    nav.append(InlineKeyboardButton("بستن", callback_data="panel:close"))
+    rows.append(nav)
+    return InlineKeyboardMarkup(rows)
 def main_keyboard(owner: bool = False) -> InlineKeyboardMarkup:
     rows = [
-        [InlineKeyboardButton("مدیریت گروه", callback_data="panel:group"),
-         InlineKeyboardButton("تنظیمات", callback_data="panel:settings")],
-        [InlineKeyboardButton("امنیت و ضداسپم", callback_data="panel:security"),
-         InlineKeyboardButton("مدیران و دسترسی‌ها", callback_data="panel:admins")],
-        [InlineKeyboardButton("اعضا و فیلترها", callback_data="panel:members"),
-         InlineKeyboardButton("گزارش و آمار", callback_data="panel:stats")],
-        [InlineKeyboardButton("اشتراک", callback_data="panel:subscription"),
-         InlineKeyboardButton("پشتیبانی", callback_data="panel:support")],
+        [InlineKeyboardButton("مدیریت گروه", callback_data="panel:group"), InlineKeyboardButton("تنظیمات", callback_data="panel:settings")],
+        [InlineKeyboardButton("امنیت و ضداسپم", callback_data="panel:security"), InlineKeyboardButton("مدیران و دسترسی‌ها", callback_data="panel:admins")],
+        [InlineKeyboardButton("اعضا و فیلترها", callback_data="panel:members"), InlineKeyboardButton("گزارش و آمار", callback_data="panel:stats")],
+        [InlineKeyboardButton("اشتراک", callback_data="panel:subscription"), InlineKeyboardButton("پشتیبانی", callback_data="panel:support")],
     ]
     if owner:
         rows.insert(0, [InlineKeyboardButton("پنل مالک ربات", callback_data="panel:owner")])
-    return InlineKeyboardMarkup(rows)
-
-def back_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup([[InlineKeyboardButton("بازگشت به پنل", callback_data="panel:home")]])
-
+    return panel_footer(rows, back=None)
 def toggle(v: int) -> str:
-    return "فعال" if v else "غیرفعال"
+    return "روشن" if v else "خاموش"
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = update.effective_user
-    if update.effective_chat and update.effective_chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
-        ensure_group(update.effective_chat.id, update.effective_chat.title or "")
-        await update.effective_message.reply_text("PULSE BOT 2 فعال است. برای مدیریت از /panel استفاده کنید.")
+    chat = update.effective_chat
+    if chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
+        ensure_group(chat.id, chat.title or "")
+        await update.effective_message.reply_text("PULSE فعال است. برای بازکردن پنل، «پنل» را بفرست.")
         return
-    owner = bool(user and is_owner(user.id))
-    await update.effective_message.reply_text(
-        "PULSE | مرکز مدیریت گروه\n\n"
-        "برای افزودن ربات به گروه، آن را به گروه اضافه و به مدیر ارتقا دهید. "
-        "برای کنترل کامل پیام‌ها، دسترسی حذف پیام و تنظیم Privacy Mode لازم است.",
-        reply_markup=main_keyboard(owner),
-    )
-
-async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await update.effective_message.reply_text(
-        "راهنمای PULSE BOT 2\n"
-        "/panel — پنل مدیریت\n/settings — تنظیمات گروه\n/security — امنیت گروه\n"
-        "/admins — فهرست مدیران\n/permissions — راهنمای دسترسی‌ها\n"
-        "/warn — اخطار به عضو (با ریپلای)\n/mute — سکوت عضو (با ریپلای)\n"
-        "/unmute — رفع سکوت (با ریپلای)\n/ban — مسدودسازی (با ریپلای)\n"
-        "/unban ID — رفع مسدودی با شناسه\n/kick — اخراج عضو (با ریپلای)\n"
-        "/welcome on|off — خوشامدگویی\n/filter کلمه | پاسخ — افزودن فیلتر\n/filters — فهرست فیلترها\n"
-        "/report — گزارش گروه\n/subscription — وضعیت اشتراک\n/support — پشتیبانی\n"
-        "/groupid — شناسه گروه\n/truthdare — بازی حقیقت و جرأت\n"
-        "/voicetest — آزمایش صدای PULSE ACCOUNT\n/voicestop — توقف پخش صدا\n\n"
-        "دستورهای فارسی بدون / نیز فعال هستند؛ برای نمونه: پنل، راهنما، تنظیمات، امنیت."
-    )
+    await update.effective_message.reply_text(panel_header("مرکز مدیریت PULSE", update, "بخش موردنظر را انتخاب کن."), reply_markup=main_keyboard(bool(user and is_owner(user.id))), parse_mode="HTML")
 
 async def ping(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.effective_message.reply_text("PULSE BOT 2: اتصال برقرار است.")
@@ -223,136 +212,68 @@ async def panel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     chat = update.effective_chat
     if chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
         ensure_group(chat.id, chat.title or "")
-        if not await require_admin(update, context):
-            return
-    await update.effective_message.reply_text(
-        "PULSE | پنل کنترل\nبخش موردنظر را انتخاب کنید:",
-        reply_markup=main_keyboard(bool(update.effective_user and is_owner(update.effective_user.id))),
-    )
-
+        if not await require_admin(update, context): return
+    await update.effective_message.reply_text(panel_header("پنل مدیریت PULSE", update, "بخش موردنظر را انتخاب کن."), reply_markup=main_keyboard(bool(update.effective_user and is_owner(update.effective_user.id))), parse_mode="HTML")
 async def settings_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not await require_admin(update, context):
-        return
-    await show_panel(update, context, "settings")
-
+    if await require_admin(update, context): await show_panel(update, context, "settings")
 async def security_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not await require_admin(update, context):
-        return
-    await show_panel(update, context, "security")
-
+    if await require_admin(update, context): await show_panel(update, context, "security")
 async def admins_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    chat = update.effective_chat
-    if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
-        await update.effective_message.reply_text("این دستور را داخل گروه اجرا کنید.")
-        return
-    try:
-        admins = await context.bot.get_chat_administrators(chat.id)
-        lines = ["مدیران گروه:"]
-        for m in admins[:30]:
-            u = m.user
-            label = ("@" + u.username) if u.username else (u.full_name or str(u.id))
-            lines.append(f"• {label} — {u.id}")
-        await update.effective_message.reply_text("\n".join(lines))
-    except TelegramError as e:
-        await update.effective_message.reply_text(f"دریافت فهرست مدیران ممکن نشد: {e}")
-
+    if await require_admin(update, context): await show_panel(update, context, "admins")
 async def permissions_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await update.effective_message.reply_text(
-        "برای عملکرد کامل، PULSE را در گروه مدیر کنید و این دسترسی‌ها را بدهید:\n"
-        "• حذف پیام‌ها\n• محدودکردن اعضا\n• دعوت کاربران (برای قابلیت‌های دعوت)\n\n"
-        "مدیر گروه باید از طریق پنل تلگرام به ربات دسترسی‌های لازم را بدهد."
-    )
-
+    await show_panel(update, context, "admins")
 async def owner_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.effective_user or not is_owner(update.effective_user.id):
-        await update.effective_message.reply_text("این بخش فقط برای مالک ربات است.")
-        return
-    await update.effective_message.reply_text("PULSE | پنل مالک", reply_markup=main_keyboard(True))
-
+        await update.effective_message.reply_text("این بخش فقط برای مالک ربات است."); return
+    await show_panel(update, context, "owner")
 async def support_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await update.effective_message.reply_text(
-        "مرکز پشتیبانی PULSE\n"
-        "برای ارتباط مستقیم با مالک، از دکمه زیر استفاده کنید. "
-        "در صورت نیاز به پیگیری، شناسه گروه و شرح مشکل را ارسال کنید.",
-        reply_markup=InlineKeyboardMarkup([
-            [InlineKeyboardButton("ارتباط با مالک ربات", url=f"tg://user?id={OWNER_ID}")],
-            [InlineKeyboardButton("بازگشت به پنل", callback_data="panel:home")],
-        ]),
-    )
-
+    await show_panel(update, context, "support")
 async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section: str) -> None:
     chat = update.effective_chat
-    if not chat:
-        return
+    if not chat: return
     gid = chat.id
     s = settings(gid) if chat.type in (ChatType.GROUP, ChatType.SUPERGROUP) else {}
+    owner = bool(update.effective_user and is_owner(update.effective_user.id))
     if section == "home":
-        text = "PULSE | پنل کنترل\nبخش موردنظر را انتخاب کنید:"
-        markup = main_keyboard(bool(update.effective_user and is_owner(update.effective_user.id)))
+        text = panel_header("پنل مدیریت PULSE", update, "بخش موردنظر را انتخاب کن.")
+        markup = main_keyboard(owner)
+    elif section == "group":
+        text = panel_header("مدیریت گروه", update)
+        markup = panel_footer([[InlineKeyboardButton("تنظیمات گروه", callback_data="panel:settings"), InlineKeyboardButton("امنیت و ضداسپم", callback_data="panel:security")], [InlineKeyboardButton("مدیران و دسترسی‌ها", callback_data="panel:admins"), InlineKeyboardButton("اعضا و فیلترها", callback_data="panel:members")], [InlineKeyboardButton("گزارش و آمار", callback_data="panel:stats")]])
     elif section == "settings":
-        text = ("تنظیمات گروه\n"
-                f"خوشامدگویی: {toggle(s.get('welcome',1))}\n"
-                f"ضداسپم: {toggle(s.get('anti_spam',1))}\n"
-                f"ضدسیل پیام: {toggle(s.get('anti_flood',1))}\n"
-                f"قفل لینک: {toggle(s.get('lock_links',0))}\n"
-                f"قفل فوروارد: {toggle(s.get('lock_forward',0))}")
-        markup = InlineKeyboardMarkup([
-            [InlineKeyboardButton(f"خوشامدگویی: {toggle(s.get('welcome',1))}", callback_data="toggle:welcome"),
-             InlineKeyboardButton(f"ضداسپم: {toggle(s.get('anti_spam',1))}", callback_data="toggle:anti_spam")],
-            [InlineKeyboardButton(f"ضدسیل: {toggle(s.get('anti_flood',1))}", callback_data="toggle:anti_flood"),
-             InlineKeyboardButton(f"قفل لینک: {toggle(s.get('lock_links',0))}", callback_data="toggle:lock_links")],
-            [InlineKeyboardButton(f"قفل فوروارد: {toggle(s.get('lock_forward',0))}", callback_data="toggle:lock_forward")],
-            [InlineKeyboardButton("بازگشت", callback_data="panel:home")],
-        ])
+        text = panel_header("تنظیمات گروه", update)
+        markup = panel_footer([[InlineKeyboardButton(f"خوشامدگویی: {toggle(s.get('welcome',1))}", callback_data="toggle:welcome"), InlineKeyboardButton(f"ضداسپم: {toggle(s.get('anti_spam',1))}", callback_data="toggle:anti_spam")], [InlineKeyboardButton(f"ضدسیل: {toggle(s.get('anti_flood',1))}", callback_data="toggle:anti_flood"), InlineKeyboardButton(f"قفل لینک: {toggle(s.get('lock_links',0))}", callback_data="toggle:lock_links")], [InlineKeyboardButton(f"قفل فوروارد: {toggle(s.get('lock_forward',0))}", callback_data="toggle:lock_forward")]])
     elif section == "security":
-        text = "امنیت گروه\nقابلیت‌های ضداسپم، ضدسیل، قفل لینک و قفل فوروارد از این بخش کنترل می‌شوند."
-        markup = InlineKeyboardMarkup([
-            [InlineKeyboardButton("ضداسپم", callback_data="toggle:anti_spam"),
-             InlineKeyboardButton("ضدسیل", callback_data="toggle:anti_flood")],
-            [InlineKeyboardButton("قفل لینک", callback_data="toggle:lock_links"),
-             InlineKeyboardButton("قفل فوروارد", callback_data="toggle:lock_forward")],
-            [InlineKeyboardButton("بازگشت", callback_data="panel:home")],
-        ])
+        text = panel_header("امنیت و ضداسپم", update)
+        markup = panel_footer([[InlineKeyboardButton(f"ضداسپم: {toggle(s.get('anti_spam',1))}", callback_data="toggle:anti_spam"), InlineKeyboardButton(f"ضدسیل: {toggle(s.get('anti_flood',1))}", callback_data="toggle:anti_flood")], [InlineKeyboardButton(f"قفل لینک: {toggle(s.get('lock_links',0))}", callback_data="toggle:lock_links"), InlineKeyboardButton(f"قفل فوروارد: {toggle(s.get('lock_forward',0))}", callback_data="toggle:lock_forward")]])
     elif section == "admins":
-        text = "مدیران و دسترسی‌ها\nسطح دسترسی مدیران گروه از تنظیمات خود تلگرام کنترل می‌شود. PULSE فقط دستورات مجاز مدیران را اجرا می‌کند."
-        markup = InlineKeyboardMarkup([[InlineKeyboardButton("نمایش مدیران", callback_data="do:admins")],
-                                       [InlineKeyboardButton("راهنمای دسترسی ربات", callback_data="do:permissions")],
-                                       [InlineKeyboardButton("بازگشت", callback_data="panel:home")]])
+        text = panel_header("مدیران و دسترسی‌ها", update)
+        markup = panel_footer([[InlineKeyboardButton("نمایش مدیران", callback_data="do:admins")], [InlineKeyboardButton("راهنمای دسترسی ربات", callback_data="do:permissions")]])
     elif section == "members":
-        text = "اعضا و فیلترها\nبرای مدیریت عضو، دستورهای /warn /mute /unmute /ban /unban /kick را استفاده کنید.\nفیلتر: /filter کلمه | پاسخ"
-        markup = InlineKeyboardMarkup([[InlineKeyboardButton("نمایش فیلترها", callback_data="do:filters")],
-                                       [InlineKeyboardButton("بازگشت", callback_data="panel:home")]])
+        text = panel_header("اعضا و فیلترها", update)
+        markup = panel_footer([[InlineKeyboardButton("نمایش فیلترها", callback_data="do:filters")], [InlineKeyboardButton("راهنمای مدیریت اعضا", callback_data="help:1")]])
     elif section == "stats":
-        with db() as c:
-            row = c.execute("SELECT messages,deleted,last_seen FROM activity WHERE chat_id=?", (gid,)).fetchone()
-        text = (f"گزارش گروه\nپیام‌های بررسی‌شده: {row['messages'] if row else 0}\n"
-                f"پیام‌های حذف‌شده: {row['deleted'] if row else 0}\nآخرین فعالیت: {row['last_seen'] if row else '—'}")
-        markup = back_keyboard()
+        with db() as c: row = c.execute("SELECT messages,deleted FROM activity WHERE chat_id=?", (gid,)).fetchone()
+        text = panel_header("گزارش و آمار", update) + f"\n\nپیام‌های بررسی‌شده: {row['messages'] if row else 0}\nپیام‌های حذف‌شده: {row['deleted'] if row else 0}"
+        markup = panel_footer([])
     elif section == "subscription":
-        with db() as c:
-            row = c.execute("SELECT plan,expires_at FROM subscriptions WHERE chat_id=?", (gid,)).fetchone()
-        text = f"اشتراک گروه\nطرح: {row['plan'] if row else 'trial'}\nپایان: {row['expires_at'] if row and row['expires_at'] else 'نامشخص'}\n\nبرای خرید یا تمدید با پشتیبانی تماس بگیرید."
-        markup = InlineKeyboardMarkup([[InlineKeyboardButton("درخواست اشتراک", callback_data="panel:support")],
-                                       [InlineKeyboardButton("بازگشت", callback_data="panel:home")]])
+        with db() as c: row = c.execute("SELECT plan,expires_at FROM subscriptions WHERE chat_id=?", (gid,)).fetchone()
+        text = panel_header("اشتراک گروه", update) + f"\n\nطرح: {html.escape(row['plan'] if row else 'trial')}\nپایان: {html.escape(row['expires_at'] if row and row['expires_at'] else 'نامشخص')}"
+        markup = panel_footer([[InlineKeyboardButton("درخواست اشتراک", callback_data="panel:support")]])
     elif section == "support":
-        text = "پشتیبانی PULSE\nبرای ارتباط با مالک و درخواست خرید یا تمدید اشتراک اقدام کنید."
-        markup = InlineKeyboardMarkup([[InlineKeyboardButton("ارتباط با مالک", url=f"tg://user?id={OWNER_ID}")],
-                                       [InlineKeyboardButton("بازگشت", callback_data="panel:home")]])
+        text = panel_header("پشتیبانی PULSE", update, "برای پیگیری، شناسه گروه و شرح مشکل را برای مالک ارسال کن.")
+        markup = panel_footer([[InlineKeyboardButton("ارتباط با مالک ربات", url=f"tg://user?id={OWNER_ID}")]])
     elif section == "owner":
-        if not update.effective_user or not is_owner(update.effective_user.id):
-            text, markup = "دسترسی غیرمجاز.", back_keyboard()
+        if not owner: text, markup = panel_header("دسترسی غیرمجاز", update), panel_footer([])
         else:
-            with db() as c:
-                count = c.execute("SELECT COUNT(*) FROM group_settings").fetchone()[0]
-            text = f"پنل مالک PULSE\nشناسه مالک: {OWNER_ID}\nگروه‌های ثبت‌شده: {count}\n\nدستورهای مالک:\n/grant CHAT_ID روز\n/revoke CHAT_ID"
-            markup = InlineKeyboardMarkup([[InlineKeyboardButton("گزارش گروه‌ها", callback_data="do:groups")],
-                                           [InlineKeyboardButton("بازگشت", callback_data="panel:home")]])
-    else:
-        text, markup = "بخش پیدا نشد.", back_keyboard()
+            with db() as c: count = c.execute("SELECT COUNT(*) FROM group_settings").fetchone()[0]
+            text = panel_header("پنل مالک PULSE", update) + f"\n\nگروه‌های ثبت‌شده: {count}"
+            markup = panel_footer([[InlineKeyboardButton("گزارش گروه‌ها", callback_data="do:groups")]])
+    else: text, markup = panel_header("بخش پیدا نشد", update), panel_footer([])
     if update.callback_query:
-        await update.callback_query.edit_message_text(text, reply_markup=markup)
+        await update.callback_query.edit_message_text(text, reply_markup=markup, parse_mode="HTML", disable_web_page_preview=True)
     elif update.effective_message:
-        await update.effective_message.reply_text(text, reply_markup=markup)
+        await update.effective_message.reply_text(text, reply_markup=markup, parse_mode="HTML", disable_web_page_preview=True)
 
 async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     q = update.callback_query
@@ -360,6 +281,15 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         return
     await q.answer()
     data = q.data or ""
+    if data in ("panel:close", "help:close"):
+        if q.message: await q.message.delete()
+        return
+    if data.startswith("help:"):
+        try: page = int(data.split(":", 1)[1])
+        except ValueError: page = 0
+        page = max(0, min(page, len(HELP_PAGES) - 1))
+        await q.edit_message_text(help_page_text(page, q.from_user), reply_markup=help_keyboard(page), parse_mode="HTML", disable_web_page_preview=True)
+        return
     chat = q.message.chat if q.message else None
     if data.startswith("panel:"):
         section = data.split(":",1)[1]
@@ -411,7 +341,12 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             body = "گروه‌های ثبت‌شده:\n" + ("\n".join(f"• {r['title'] or 'بدون عنوان'} — {r['chat_id']}" for r in rows) or "گروهی ثبت نشده است.")
         else:
             body = "درخواست ناشناخته."
-        await q.edit_message_text(body, reply_markup=back_keyboard())
+        title, sep, detail = body.partition("\n")
+        actor = html.escape(q.from_user.full_name or "کاربر")
+        panel_body = f'<b>{html.escape(title)}</b>\nدرخواست توسط: <a href="tg://user?id={q.from_user.id}">{actor}</a>'
+        if sep:
+            panel_body += "\n\n" + html.escape(detail)
+        await q.edit_message_text(panel_body, reply_markup=panel_footer([]), parse_mode="HTML", disable_web_page_preview=True)
         return
 
 def replied_user(update: Update):
