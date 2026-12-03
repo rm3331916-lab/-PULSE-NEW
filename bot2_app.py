@@ -341,6 +341,19 @@ async def show_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         f"🔹ادد کل : {added_row[0]} نفر\n"
         f"🥇رتبه کاربر : {rank if rank is not None else 'ثبت نشده'}"
     )
+    # Attach the target member's current Telegram profile photo when available.
+    try:
+        photos = await context.bot.get_user_profile_photos(target.id, limit=1)
+        if photos.total_count and photos.photos:
+            profile_photo = photos.photos[0][-1]
+            await msg.reply_photo(
+                photo=profile_photo.file_id,
+                caption=body,
+                parse_mode="HTML",
+            )
+            return
+    except TelegramError:
+        pass
     await msg.reply_text(body, parse_mode="HTML", disable_web_page_preview=True)
 
 async def panel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
