@@ -34,6 +34,7 @@ USER_ACTIVITY: dict[tuple[int, int], deque[float]] = defaultdict(deque)
 ADMIN_CACHE: dict[int, tuple[float, set[int]]] = {}
 REPEAT_ACTIVITY: dict[tuple[int, int], deque[str]] = defaultdict(deque)
 WELCOME_DEFAULT = "به گروه خوش آمدید، {name}."
+EXPECTED_BOT_USERNAME = os.getenv("EXPECTED_BOT_USERNAME", "PULSE_A2HAD_bot").strip().lstrip("@")
 
 # SQLite operations are deliberately small and local. No network calls are made here.
 def db() -> sqlite3.Connection:
@@ -657,6 +658,14 @@ async def welcome_new_members(update: Update, context: ContextTypes.DEFAULT_TYPE
             pass
 
 async def post_init(app: Application) -> None:
+    me = await app.bot.get_me()
+    actual_username = (me.username or "").casefold()
+    expected_username = EXPECTED_BOT_USERNAME.casefold()
+    if not expected_username or actual_username != expected_username:
+        raise RuntimeError(
+            "BOT_TOKEN identity mismatch: expected @" + EXPECTED_BOT_USERNAME +
+            ", received @" + (me.username or "unknown") + ". Polling was not started."
+        )
     commands = [
         BotCommand("start","شروع و معرفی PULSE"),
         BotCommand("help","راهنمای دستورها"),
