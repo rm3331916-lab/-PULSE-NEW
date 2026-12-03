@@ -324,7 +324,7 @@ async def render_stats(chat_id: int, actor, context: ContextTypes.DEFAULT_TYPE,
             admin_ids = {m.user.id for m in await context.bot.get_chat_administrators(chat_id)}
         except TelegramError:
             admin_ids = set()
-    if view == "admins" and not admin_ids:
+    if view in ("admins", "members") and not admin_ids:
         admin_filter_empty = True
     else:
         admin_filter_empty = False
@@ -390,7 +390,7 @@ async def render_stats(chat_id: int, actor, context: ContextTypes.DEFAULT_TYPE,
     title = title_map.get(view, "آمار گروه")
     body = f"<b>『𓆩 {title} 𓆪』</b>\n{actor_line}\n\n"
     if admin_filter_empty:
-        body += "فهرست مدیران گروه دریافت نشد؛ دوباره تلاش کن."
+        body += "فهرست اعضای این بخش از تلگرام دریافت نشد؛ دوباره تلاش کن."
     elif view == "weekly":
         body += f"بازه: {start} تا {end}\nپیام‌ها: <b>{summary['messages']}</b> | اعضای فعال: <b>{summary['users']}</b>\n\n<b>فعالیت به تفکیک روز</b>"
         day_map = {d:n for d,n in weekdays}
