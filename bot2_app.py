@@ -53,7 +53,7 @@ PERSIAN_COMMAND_ALIASES = {
     "خوشامدگویی": "welcome", "فیلتر": "filter", "فیلترها": "filters",
     "حذف فیلتر": "unfilter", "قفل": "lock", "گزارش": "report",
     "اشتراک": "subscription", "اتصال": "ping", "شناسه": "id",
-    "شناسه گروه": "id", "حذف اخطار": "clearwarn", "لغو اخطار": "clearwarn", "پاک کردن اخطار": "clearwarn",
+    "شناسه گروه": "id", "آیدی": "id", "آمار کاربر": "id", "حذف اخطار": "clearwarn", "لغو اخطار": "clearwarn", "پاک کردن اخطار": "clearwarn",
     "آمار": "report", "آمار گروه": "report",
 }
 
@@ -127,6 +127,11 @@ def init_db() -> None:
             activity_date TEXT NOT NULL, messages INTEGER NOT NULL DEFAULT 0,
             username TEXT, full_name TEXT NOT NULL DEFAULT '', last_seen TEXT,
             PRIMARY KEY(chat_id,user_id,activity_date)
+        );
+        CREATE TABLE IF NOT EXISTS invited_members(
+            chat_id INTEGER NOT NULL, inviter_id INTEGER NOT NULL,
+            added_user_id INTEGER NOT NULL, added_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY(chat_id, added_user_id)
         );
         CREATE INDEX IF NOT EXISTS idx_daily_activity_date
             ON daily_user_activity(chat_id,activity_date);
@@ -251,9 +256,88 @@ async def ping(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.effective_message.reply_text("PULSE BOT 2: اتصال برقرار است.")
 
 async def show_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await update.effective_message.reply_text(
-        f"User ID: {update.effective_user.id}\nChat ID: {update.effective_chat.id}"
+    msg, chat, actor = update.effective_message, update.effective_chat, update.effective_user
+    if not msg or not chat or not actor:
+        return
+    if chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+        await msg.reply_text(f"شناسه عددی شما: <code>{actor.id}</code>", parse_mode="HTML")
+        return
+
+    target = msg.reply_to_message.from_user if msg.reply_to_message and msg.reply_to_message.from_user else None
+    if not target:
+        for entity in (msg.entities or []):
+            if entity.type == MessageEntity.TEXT_MENTION and entity.user:
+                target = entity.user
+                break
+    if not target and context.args:
+        raw = context.args[0].strip()
+        if raw.isdigit():
+            try:
+                target = await context.bot.get_chat(int(raw))
+            except TelegramError:
+                target = None
+        elif raw.startswith("@"):
+            with db() as c:
+                row = c.execute(
+                    "SELECT user_id FROM seen_members WHERE chat_id=? AND lower(username)=?",
+                    (chat.id, raw[1:].lower())
+                ).fetchone()
+            if row:
+                try:
+                    target = await context.bot.get_chat(int(row["user_id"]))
+                except TelegramError:
+                    target = None
+    if not target:
+        target = actor
+
+    today = stats_today().isoformat()
+    with db() as c:
+        today_row = c.execute(
+            "SELECT COALESCE(SUM(messages),0) FROM daily_user_activity WHERE chat_id=? AND user_id=? AND activity_date=?",
+            (chat.id, target.id, today)
+        ).fetchone()
+        total_row = c.execute(
+            "SELECT COALESCE(SUM(messages),0) FROM daily_user_activity WHERE chat_id=? AND user_id=?",
+            (chat.id, target.id)
+        ).fetchone()
+        rank_rows = c.execute(
+            "SELECT user_id,SUM(messages) AS total FROM daily_user_activity WHERE chat_id=? GROUP BY user_id ORDER BY total DESC,user_id",
+            (chat.id,)
+        ).fetchall()
+        added_row = c.execute(
+            "SELECT COUNT(*) FROM invited_members WHERE chat_id=? AND inviter_id=?",
+            (chat.id, target.id)
+        ).fetchone()
+    rank = next((i for i, row in enumerate(rank_rows, 1) if row["user_id"] == target.id), None)
+    try:
+        member = await context.bot.get_chat_member(chat.id, target.id)
+        status_map = {
+            ChatMemberStatus.OWNER: "مالک گروه",
+            ChatMemberStatus.ADMINISTRATOR: "مدیر",
+            ChatMemberStatus.MEMBER: "فرد عادی",
+            ChatMemberStatus.RESTRICTED: "محدودشده",
+            ChatMemberStatus.LEFT: "خارج‌شده",
+            ChatMemberStatus.BANNED: "مسدودشده",
+        }
+        role = status_map.get(member.status, "نامشخص")
+        custom_title = getattr(member, "custom_title", None) or "---"
+    except TelegramError:
+        role, custom_title = "نامشخص", "---"
+
+    name = html.escape(target.full_name or "کاربر")
+    body = (
+        f"🔸نام کاربر : <a href=\"tg://user?id={target.id}\">{name}</a>\n"
+        f"🔸مقام : {html.escape(role)} ✈️\n"
+        f"🔸ایدی عددی : <code>{target.id}</code>\n"
+        f"🔸لقب کاربر : {html.escape(custom_title)}\n"
+        f"🔹شناسه گروه : <code>{chat.id}</code>\n\n"
+        f"─┅━ آمار کاربر ━┅─\n\n"
+        f"📄پیام های امروز : {today_row[0]} عدد\n"
+        f"✏️پیام های کل : {total_row[0]} عدد\n"
+        f"🔹ادد کل : {added_row[0]} نفر\n"
+        f"🥇رتبه کاربر : {rank if rank is not None else 'ثبت نشده'}"
     )
+    await msg.reply_text(body, parse_mode="HTML", disable_web_page_preview=True)
 
 async def panel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     chat = update.effective_chat
@@ -887,11 +971,19 @@ async def welcome_new_members(update: Update, context: ContextTypes.DEFAULT_TYPE
     chat, msg = update.effective_chat, update.effective_message
     if not chat or not msg or chat.type not in (ChatType.GROUP,ChatType.SUPERGROUP):
         return
-    s = settings(chat.id)
-    if not s.get("welcome",1):
-        return
+    inviter = msg.from_user
     for member in msg.new_chat_members:
         if member.is_bot:
+            continue
+        if inviter and inviter.id != member.id:
+            with db() as c:
+                c.execute(
+                    "INSERT OR IGNORE INTO invited_members(chat_id,inviter_id,added_user_id) VALUES(?,?,?)",
+                    (chat.id, inviter.id, member.id)
+                )
+                c.commit()
+        s = settings(chat.id)
+        if not s.get("welcome",1):
             continue
         try:
             await msg.reply_text(WELCOME_DEFAULT.format(name=member.mention_html()), parse_mode="HTML")
