@@ -178,11 +178,11 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     )
 
 async def ping(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await update.effective_message.reply_text("PULSE: اتصال برقرار است.")
+    await update.effective_message.reply_text("اتصال برقرار است.")
 
 async def show_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.effective_message.reply_text(
-        f"User ID: {update.effective_user.id}\nChat ID: {update.effective_chat.id}"
+        f"شناسه کاربر: {update.effective_user.id}\nشناسه گروه: {update.effective_chat.id}"
     )
 
 async def panel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -715,6 +715,9 @@ def build_application(token: str) -> Application:
     ]
     for name, callback in handlers:
         app.add_handler(CommandHandler(name,callback))
+    # میان‌برهای فارسی؛ نام فرمان‌های رسمی تلگرام نمی‌تواند فارسی باشد.
+    app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.Regex(re.compile(r"^\s*پنل\s*$")), panel))
+    app.add_handler(MessageHandler(filters.Regex(re.compile(r"^\s*راهنما\s*$")), help_command))
     # Legacy panel callback handler must not intercept game callback data.
     app.add_handler(CallbackQueryHandler(callback_handler), group=10)
     return app
