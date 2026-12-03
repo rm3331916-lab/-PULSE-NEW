@@ -325,6 +325,13 @@ async def send_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, page: s
             [button("لینک عکس‌دار", "gm:invite:photo")],
             [button("بازگشت", "gm:management")], close_row(),
         ])
+    elif page == "invitewhere":
+        text = "𓆩 محل ارسال لینک 𓆪\nلینک در گروه ارسال شود یا به گفت‌وگوی خصوصی شما؟"
+        markup = keyboard([
+            [button("داخل گروه", "gm:invitewhere:group")],
+            [button("گفت‌وگوی خصوصی", "gm:invitewhere:private")],
+            [button("بازگشت", "gm:invite")], close_row(),
+        ])
     elif page == "stats":
         text = await group_stats_text(path, gid, "today")
         markup = keyboard([[button("امروز","gm:stats:today"),button("دیروز","gm:stats:yesterday")],
@@ -884,7 +891,11 @@ async def management_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             [button("بازگشت","gm:management")],close_row()]))
         return
     elif data[1]=="invite" and len(data)>2:
-        mode=data[2]
+        context.user_data["gm_invite_mode"]=data[2]
+        page="invitewhere"
+    elif data[1]=="invitewhere" and len(data)>2:
+        mode=context.user_data.get("gm_invite_mode","normal")
+        destination=data[2]
         try:
             kwargs={}
             if mode=="once": kwargs["member_limit"]=1
@@ -896,11 +907,12 @@ async def management_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                     await context.bot.send_photo(chat.id,chat_obj.photo.small_file_id,caption=invite.invite_link)
                 else:
                     await context.bot.send_message(chat.id,invite.invite_link)
+            elif destination=="group":
+                await context.bot.send_message(chat.id,f"لینک گروه: {invite.invite_link}")
             else:
-                await context.bot.send_message(q.from_user.id, f"لینک گروه: {invite.invite_link}")
-            await q.answer("لینک ساخته شد.")
-            await q.edit_message_text("لینک ساخته شد. اگر پیام خصوصی ربات را شروع نکرده باشید، ارسال خصوصی ممکن نیست.",
-                                      reply_markup=keyboard([[button("بازگشت","gm:invite")],close_row()]))
+                await context.bot.send_message(q.from_user.id,f"لینک گروه: {invite.invite_link}")
+            await q.answer("لینک ساخته و ارسال شد.")
+            await q.edit_message_text("لینک ساخته شد.",reply_markup=keyboard([[button("بازگشت","gm:invite")],close_row()]))
         except TelegramError:
             await q.answer("ساخت یا ارسال لینک ممکن نشد؛ دسترسی دعوت کاربران را بررسی کنید.",show_alert=True)
         return
