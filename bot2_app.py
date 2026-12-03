@@ -277,6 +277,10 @@ async def owner_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 async def support_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await show_panel(update, context, "support")
 
+def stats_rank_medal(position: int) -> str:
+    return {1: "🥇", 2: "🥈", 3: "🥉"}.get(position, f"{position}.")
+
+
 def stats_today():
     return datetime.now(STATS_TIMEZONE).date()
 
@@ -386,7 +390,8 @@ async def render_stats(chat_id: int, actor, context: ContextTypes.DEFAULT_TYPE,
                 f"کل پیام‌های ثبت‌شده: <b>{total}</b>\n\n<b>سه عضو برتر امروز</b>")
         for i,r in enumerate(top3,1):
             name = html.escape(r["full_name"] or r["username"] or str(r["user_id"]))
-            body += f'\n{i}. <a href="tg://user?id={r["user_id"]}">{name}</a> — {r["messages"]} پیام'
+            medal = stats_rank_medal(i)
+            body += f'\n{medal} <a href="tg://user?id={r["user_id"]}">{name}</a> — {r["messages"]} پیام'
         if not top3: body += "\nهنوز فعالیتی ثبت نشده است."
         return body, stats_keyboard("home"), "آمار گروه"
     title_map = {"today":"آمار امروز","yesterday":"آمار دیروز","weekly":"آمار هفتگی",
@@ -410,7 +415,8 @@ async def render_stats(chat_id: int, actor, context: ContextTypes.DEFAULT_TYPE,
             name = html.escape(member_row["full_name"] or member_row["username"] or str(member_row["user_id"]))
             day_counts = detail_map.get(member_row["user_id"], {})
             details = "، ".join(f"{WEEKDAY_FA[d]} {count}" for d,count in sorted(day_counts.items()))
-            body += f'\n{rank}. <a href="tg://user?id={member_row["user_id"]}">{name}</a> — {member_row["messages"]} پیام'
+            medal = stats_rank_medal(rank)
+            body += f'\n{medal} <a href="tg://user?id={member_row["user_id"]}">{name}</a> — {member_row["messages"]} پیام'
             if details: body += f"\n   {details}"
     else:
         body += f"پیام‌ها: <b>{summary['messages']}</b>\nاعضای فعال: <b>{summary['users']}</b>"
@@ -422,7 +428,8 @@ async def render_stats(chat_id: int, actor, context: ContextTypes.DEFAULT_TYPE,
             for i,r in enumerate(rows, page*10+1):
                 name = html.escape(r["full_name"] or r["username"] or str(r["user_id"]))
                 username = f" (@{html.escape(r['username'])})" if r["username"] else ""
-                body += f'\n{i}. <a href="tg://user?id={r["user_id"]}">{name}</a>{username} — <b>{r["messages"]}</b> پیام'
+                medal = stats_rank_medal(i)
+                body += f'\n{medal} <a href="tg://user?id={r["user_id"]}">{name}</a>{username} — <b>{r["messages"]}</b> پیام'
     return body, stats_keyboard(view,page), title
 
 
