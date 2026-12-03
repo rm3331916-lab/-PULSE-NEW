@@ -143,14 +143,20 @@ class PanelLayoutRegressionTests(unittest.IsolatedAsyncioTestCase):
 class PanelSettingsRegressionTests(unittest.IsolatedAsyncioTestCase):
     async def test_lock_pages_render_all_five_sections(self):
         for page, expected in {
-            1: {"flag:lock_text", "flag:lock_photo", "flag:lock_animation", "flag:lock_contact"},
-            2: {"flag:lock_video", "flag:lock_audio", "flag:lock_music", "flag:lock_game"},
-            3: {"flag:lock_sticker", "flag:lock_document", "flag:lock_poll", "flag:lock_video_note"},
-            4: {"flag:lock_links", "flag:lock_forward", "flag:lock_voice", "flag:lock_location"},
-            5: {"flag:lock_username", "flag:lock_hashtag", "flag:lock_emoji", "flag:lock_inline"},
+            1: {"flag:lock_username", "flag:lock_hashtag"},
+            2: {"flag:lock_persian", "flag:lock_english", "flag:lock_profanity",
+                "flag:lock_location", "flag:lock_emoji"},
+            3: {"flag:lock_text", "flag:lock_animation", "flag:lock_contact", "flag:lock_photo"},
+            4: {"flag:lock_video", "flag:lock_audio", "flag:lock_music", "flag:lock_game",
+                "flag:lock_links", "flag:lock_forward", "mode:link", "mode:forward"},
+            5: {"flag:lock_sticker", "flag:lock_document", "flag:lock_inline", "flag:lock_selfie"},
         }.items():
             callbacks = await PanelLayoutRegressionTests()._callbacks_for(f"locks:{page}")
             self.assertTrue(expected.issubset(callbacks), f"lock page {page} is incomplete")
+
+    def test_persian_profanity_matcher_uses_normalized_text(self):
+        self.assertTrue(bot2_app.contains_persian_profanity("این یک ک س است"))
+        self.assertFalse(bot2_app.contains_persian_profanity("سلام، روز خوبی داشته باشی"))
 
     async def test_settings_pages_one_to_three_render(self):
         for page in (1, 2, 3):
