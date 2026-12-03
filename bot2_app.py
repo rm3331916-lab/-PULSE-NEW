@@ -436,8 +436,11 @@ async def nickname_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
 async def ping(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     chat = update.effective_chat
-    if chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP) and not await require_admin(update, context):
-        return
+    if chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
+        # Ping is a basic status check, not a management action; it does not
+        # require channel membership, but remains limited to installed groups/admins.
+        if not await is_group_installed(chat.id) or not await is_group_admin(update, context):
+            return
     await update.effective_message.reply_text("PULSE BOT 2: اتصال برقرار است.")
 
 async def show_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
