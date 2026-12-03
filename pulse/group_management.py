@@ -564,6 +564,25 @@ async def apply_mode(path: str, context: ContextTypes.DEFAULT_TYPE, msg, mode: s
         await enforce_member_warning(path,context,msg.chat.id,msg.from_user.id,n)
 
 
+BOT_CALL_RESPONSES = (
+    "جانم، من اینجام 🌟",
+    "جانم، بیدارم 😊",
+    "جانم، چی شده؟",
+    "بله؟ صدایم کردی؟",
+    "جانم، گوشم با توئه!",
+)
+
+def is_bot_call(text: str) -> bool:
+    """Recognize short, direct calls to the bot without matching ordinary sentences."""
+    value = (text or "").strip().casefold()
+    value = re.sub(r"[؟?!،,.…]+$", "", value).strip()
+    value = re.sub(r"\\s+", " ", value)
+    return value in {
+        "ربات", "ای ربات", "هی ربات", "سلام ربات", "ربات جان",
+        "ربات عزیز", "ربات بیداری", "ربات هستی",
+    }
+
+
 def parse_mute_duration(parts: list[str], default: int = 10) -> int:
     if len(parts) < 2:
         return default
@@ -598,6 +617,11 @@ async def moderation_and_text_handler(update: Update, context: ContextTypes.DEFA
     await record_user_message(path,msg,kind)
     raw=(msg.text or "").strip()
     if not user.is_bot and raw:
+        # Friendly replies to short, direct calls addressed to the bot.
+        if is_bot_call(raw):
+            import random
+            await msg.reply_text(random.choice(BOT_CALL_RESPONSES))
+            return
         # Exact group text shortcuts.
         if raw=="تنظیمات":
             if await permitted(context,path,chat.id,user.id,"settings"):
