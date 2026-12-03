@@ -29,6 +29,13 @@ class GroupManagementTests(unittest.TestCase):
         self.assertEqual(parse_mute_duration(["سکوت", "چهارصد", "دقیقه"]), 400)
         self.assertEqual(parse_mute_duration(["سکوت", "هفت", "ساعت"]), 420)
 
+    def test_direct_bot_calls_are_recognized_without_matching_normal_sentences(self):
+        from pulse.group_management import is_bot_call
+        for phrase in ("ربات", "ربات؟", "هی ربات", "سلام ربات", "ربات جان"):
+            self.assertTrue(is_bot_call(phrase), phrase)
+        for phrase in ("ربات امروز خیلی خوب بود", "چرا اینقدر ربات ربات میکنی", "سلام"):
+            self.assertFalse(is_bot_call(phrase), phrase)
+
     def test_unknown_control_is_ignored(self):
         with tempfile.TemporaryDirectory() as directory:
             path = str(Path(directory) / "bot2.sqlite3")
