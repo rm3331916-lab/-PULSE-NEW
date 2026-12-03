@@ -341,19 +341,38 @@ async def show_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         f"🔹ادد کل : {added_row[0]} نفر\n"
         f"🥇رتبه کاربر : {rank if rank is not None else 'ثبت نشده'}"
     )
-    # Attach the target member's current Telegram profile photo when available.
+    # Try both Bot API photo sources. Log failures instead of silently hiding them.
+    photo_file_id = None
     try:
         photos = await context.bot.get_user_profile_photos(target.id, limit=1)
-        if photos.total_count and photos.photos:
-            profile_photo = photos.photos[0][-1]
+        if photos.total_count and photos.photos and photos.photos[0]:
+            photo_file_id = photos.photos[0][-1].file_id
+        else:
+            LOG.info("No profile photos returned for user_id=%s in chat_id=%s", target.id, chat.id)
+    except TelegramError as exc:
+        LOG.warning("get_user_profile_photos failed for user_id=%s: %s", target.id, exc)
+
+    # getChat may expose a chat photo even when the profile-photo list is empty.
+    if not photo_file_id:
+        try:
+            target_chat = await context.bot.get_chat(target.id)
+            chat_photo = getattr(target_chat, "photo", None)
+            if chat_photo:
+                photo_file_id = chat_photo.big_file_id
+        except TelegramError as exc:
+            LOG.warning("get_chat photo fallback failed for user_id=%s: %s", target.id, exc)
+
+    if photo_file_id:
+        try:
             await msg.reply_photo(
-                photo=profile_photo.file_id,
+                photo=photo_file_id,
                 caption=body,
                 parse_mode="HTML",
             )
             return
-    except TelegramError:
-        pass
+        except TelegramError as exc:
+            LOG.warning("reply_photo failed for user_id=%s: %s", target.id, exc)
+
     await msg.reply_text(body, parse_mode="HTML", disable_web_page_preview=True)
 
 async def panel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
