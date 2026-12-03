@@ -566,6 +566,29 @@ async def apply_mode(path: str, context: ContextTypes.DEFAULT_TYPE, msg, mode: s
         await enforce_member_warning(path,context,msg.chat.id,msg.from_user.id,n)
 
 
+def parse_mute_duration(parts: list[str], default: int = 10) -> int:
+    if len(parts) < 2:
+        return default
+    digits = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+    token = parts[1].translate(digits).strip()
+    words = {
+        "یک": 1, "یکی": 1, "دو": 2, "سه": 3, "چهار": 4, "پنج": 5,
+        "شش": 6, "هفت": 7, "هشت": 8, "نه": 9, "ده": 10,
+        "بیست": 20, "سی": 30, "چهل": 40, "پنجاه": 50, "شصت": 60,
+        "صد": 100, "دویست": 200, "سیصد": 300, "چهارصد": 400,
+    }
+    try:
+        amount = int(token)
+    except ValueError:
+        amount = words.get(token, 0)
+    if amount <= 0:
+        return 0
+    unit = parts[2] if len(parts) > 2 else "دقیقه"
+    if unit.startswith("ساعت"):
+        amount *= 60
+    return amount
+
+
 async def moderation_and_text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     msg,chat,user=update.effective_message,update.effective_chat,update.effective_user
     if not msg or not chat or not user or chat.type not in (ChatType.GROUP,ChatType.SUPERGROUP):
@@ -634,8 +657,7 @@ async def moderation_and_text_handler(update: Update, context: ContextTypes.DEFA
         if raw.startswith("سکوت") and msg.reply_to_message and msg.reply_to_message.from_user:
             if await permitted(context,path,chat.id,user.id,"moderate"):
                 parts=raw.split()
-                minutes=10
-                if len(parts)>1 and parts[1].isdigit(): minutes=int(parts[1])
+                minutes=parse_mute_duration(parts,10)
                 maximum=group_controls(path,chat.id)["mute_max_minutes"]
                 if not 1<=minutes<=maximum:
                     await msg.reply_text(f"زمان سکوت باید بین ۱ تا {maximum} دقیقه باشد.")
@@ -972,8 +994,7 @@ async def group_mute_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
     path=context.application.bot_data["bot2_management_db"]
     if not await require_permission(update,context,"moderate"): return
     parts=msg.text.split()
-    try: minutes=int(parts[1]) if len(parts)>1 else 10
-    except ValueError: minutes=0
+    minutes=parse_mute_duration(parts,10)
     maximum=group_controls(path,update.effective_chat.id)["mute_max_minutes"]
     if not 1<=minutes<=maximum:
         await msg.reply_text(f"زمان سکوت باید بین ۱ تا {maximum} دقیقه باشد."); return
