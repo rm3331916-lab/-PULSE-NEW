@@ -159,11 +159,11 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     if update.effective_chat and update.effective_chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
         ensure_group(update.effective_chat.id, update.effective_chat.title or "")
-        await update.effective_message.reply_text("PULSE فعال است. برای مدیریت از /panel استفاده کنید.")
+        await update.effective_message.reply_text("ربات فعّال است. برای باز کردن پنل مدیریت، کلمهٔ «پنل» را بفرستید.")
         return
     owner = bool(user and is_owner(user.id))
     await update.effective_message.reply_text(
-        "PULSE | مرکز مدیریت گروه\n\n"
+        "مرکز مدیریت گروه\n\n"
         "برای افزودن ربات به گروه، آن را به گروه اضافه و به مدیر ارتقا دهید. "
         "برای کنترل کامل پیام‌ها، دسترسی حذف پیام و تنظیم Privacy Mode لازم است.",
         reply_markup=main_keyboard(owner),
@@ -171,14 +171,10 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.effective_message.reply_text(
-        "راهنمای PULSE\n"
-        "/panel — پنل مدیریت\n/settings — تنظیمات گروه\n/security — امنیت گروه\n"
-        "/admins — فهرست مدیران\n/permissions — راهنمای دسترسی‌ها\n"
-        "/warn — اخطار به عضو (با ریپلای)\n/mute — سکوت عضو (با ریپلای)\n"
-        "/unmute — رفع سکوت (با ریپلای)\n/ban — مسدودسازی (با ریپلای)\n"
-        "/unban ID — رفع مسدودی با شناسه\n/kick — اخراج عضو (با ریپلای)\n"
-        "/welcome on|off — خوشامدگویی\n/filter کلمه | پاسخ — افزودن فیلتر\n/filters — فهرست فیلترها\n"
-        "/report — گزارش گروه\n/subscription — وضعیت اشتراک\n/support — پشتیبانی"
+        "راهنمای ربات\n"
+        "برای باز کردن پنل مدیریت، کلمهٔ «پنل» را بفرستید.\n"
+        "تنظیمات، امنیت، مدیریت اعضا، پاکسازی، آمار و اشتراک از دکمه‌های پنل در دسترس هستند.\n"
+        "برای اخطار، سکوت یا مدیریت یک عضو، روی پیام همان عضو پاسخ دهید و گزینهٔ مربوط را از پنل انتخاب کنید."
     )
 
 async def ping(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -195,7 +191,7 @@ async def panel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
         return
     await update.effective_message.reply_text(
-        "PULSE | پنل کنترل\nبخش موردنظر را انتخاب کنید:",
+        "پنل کنترل\nبخش موردنظر را انتخاب کنید:",
         reply_markup=main_keyboard(bool(update.effective_user and is_owner(update.effective_user.id))),
     )
 
@@ -237,9 +233,8 @@ async def owner_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         await update.effective_message.reply_text("این بخش فقط برای مالک ربات است.")
         return
     user = update.effective_user
-    display_name = html.escape(user.full_name or "مالک")
-    username = f" (@{html.escape(user.username)})" if user.username else ""
-    header = f'<a href="tg://user?id={user.id}">{display_name}{username}</a>'
+    label = f"@{html.escape(user.username)}" if user.username else "بدون یوزرنیم"
+    header = f'<a href="tg://user?id={user.id}">{label}</a>'
     await update.effective_message.reply_text(
         f"{header}\nپنل مالک",
         reply_markup=main_keyboard(True),
@@ -264,7 +259,7 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
     gid = chat.id
     s = settings(gid) if chat.type in (ChatType.GROUP, ChatType.SUPERGROUP) else {}
     if section == "home":
-        text = "PULSE | پنل کنترل\nبخش موردنظر را انتخاب کنید:"
+        text = "پنل کنترل\nبخش موردنظر را انتخاب کنید:"
         markup = main_keyboard(bool(update.effective_user and is_owner(update.effective_user.id)))
     elif section == "settings":
         text = ("تنظیمات گروه\n"
@@ -322,9 +317,8 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
             with db() as c:
                 count = c.execute("SELECT COUNT(*) FROM group_settings").fetchone()[0]
             opener = update.effective_user
-            display_name = html.escape(opener.full_name or "مالک")
-            username = f" (@{html.escape(opener.username)})" if opener.username else ""
-            header = f'<a href="tg://user?id={opener.id}">{display_name}{username}</a>'
+            label = f"@{html.escape(opener.username)}" if opener.username else "بدون یوزرنیم"
+            header = f'<a href="tg://user?id={opener.id}">{label}</a>'
             text = f"{header}\nپنل مالک\nشناسه مالک: {OWNER_ID}\nگروه‌های ثبت‌شده: {count}\n\nدستورهای مالک:\n/grant CHAT_ID روز\n/revoke CHAT_ID"
             markup = InlineKeyboardMarkup([[InlineKeyboardButton("گزارش گروه‌ها", callback_data="do:groups")],
                                            [InlineKeyboardButton("بازگشت", callback_data="panel:home")]])
@@ -679,31 +673,8 @@ async def post_init(app: Application) -> None:
             "BOT_TOKEN identity mismatch: expected @" + EXPECTED_BOT_USERNAME +
             ", received @" + (me.username or "unknown") + ". Polling was not started."
         )
-    commands = [
-        BotCommand("start","شروع و معرفی PULSE"),
-        BotCommand("help","راهنمای دستورها"),
-        BotCommand("panel","پنل مدیریت"),
-        BotCommand("settings","تنظیمات گروه"),
-        BotCommand("security","امنیت و ضداسپم"),
-        BotCommand("lock","قفل لینک، فوروارد یا سیل"),
-        BotCommand("admins","فهرست مدیران"),
-        BotCommand("permissions","راهنمای دسترسی‌ها"),
-        BotCommand("warn","ثبت اخطار با ریپلای"),
-        BotCommand("mute","محدودکردن عضو با ریپلای"),
-        BotCommand("unmute","رفع محدودیت با ریپلای"),
-        BotCommand("ban","مسدودسازی با ریپلای"),
-        BotCommand("unban","رفع مسدودی با شناسه"),
-        BotCommand("kick","اخراج عضو با ریپلای"),
-        BotCommand("welcome","تنظیم خوشامدگویی"),
-        BotCommand("filter","افزودن فیلتر کلمه"),
-        BotCommand("filters","فهرست فیلترها"),
-        BotCommand("unfilter","حذف فیلتر کلمه"),
-        BotCommand("report","گزارش گروه"),
-        BotCommand("subscription","وضعیت اشتراک"),
-        BotCommand("support","ارتباط با پشتیبانی"),
-        BotCommand("ping","بررسی اتصال"),
-        BotCommand("id","نمایش شناسه‌ها"),
-    ]
+    # Telegram slash-command identifiers only support Latin letters; keep the menu empty and expose Persian text shortcuts instead.
+    commands = []
     await app.bot.set_my_commands(commands, scope=BotCommandScopeDefault())
     await app.bot.set_my_commands(commands, scope=BotCommandScopeAllGroupChats())
 
