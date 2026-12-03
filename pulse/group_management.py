@@ -773,8 +773,7 @@ async def moderation_and_text_handler(update: Update, context: ContextTypes.DEFA
         # Persian text shortcuts for PULSE (ordinary group messages).
         shortcut = raw
         if shortcut in ("پنل", "پنل مدیریت"):
-            if await permitted(context,path,chat.id,user.id,"manage"):
-                await send_panel(update,context,"home")
+            # The dedicated early handler above already processed this shortcut.
             return
         if shortcut in ("راهنما", "دستورات", "کمک"):
             if await permitted(context,path,chat.id,user.id,"manage"):
@@ -1303,10 +1302,10 @@ def register_management_handlers(app: Application, db_path: str) -> None:
     app.add_handler(CommandHandler("mute",group_mute_command),group=-1)
     # Dedicated Persian panel shortcut runs before the catch-all group message handler.
     # Same handler group ensures a panel message is processed only once.
-    panel_text = filters.ChatType.GROUPS & filters.TEXT & filters.Regex(
-        re.compile(r"پنل")
-    )
-    app.add_handler(MessageHandler(panel_text, group_panel_text_command), group=-3)
+    # Inspect group text before the catch-all handler; the callback itself
+    # accepts only the exact Persian panel shortcuts.
+    panel_text = filters.ChatType.GROUPS & filters.TEXT
+    app.add_handler(MessageHandler(panel_text, group_panel_text_command), group=-4)
     app.add_handler(MessageHandler(filters.ChatType.GROUPS & filters.ALL & ~filters.StatusUpdate.ALL,
                                    moderation_and_text_handler),group=-3)
     app.add_handler(ChatMemberHandler(handle_chat_member,ChatMemberHandler.CHAT_MEMBER),group=-1)
