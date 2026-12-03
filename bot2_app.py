@@ -949,7 +949,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 await q.answer("فقط مالک ربات.", show_alert=True); return
             with db() as c:
                 rows = c.execute("SELECT chat_id,title FROM group_settings ORDER BY title LIMIT 40").fetchall()
-            body = "گروه‌های ثبت‌شده:\\n" + ("\\n".join(f"• {r['title'] or 'بدون عنوان'} — {r['chat_id']}" for r in rows) or "گروهی ثبت نشده است.")
+            body = "گروه‌های ثبت‌شده:\n" + ("\n".join(f"• {r['title'] or 'بدون عنوان'} — {r['chat_id']}" for r in rows) or "گروهی ثبت نشده است.")
         elif action in ("banned", "muted"):
             body = ("فهرست کامل اعضای مسدودشده از Bot API فعلی تلگرام قابل دریافت نیست؛ "
                     "این ربات هنوز فهرست محلی قابل اتکایی از این عملیات نگه نمی‌دارد.")
@@ -961,11 +961,11 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                         "SELECT inviter_id,COUNT(*) AS total FROM invited_members WHERE chat_id=? "
                         "GROUP BY inviter_id ORDER BY total DESC LIMIT 10", (chat.id,)
                     ).fetchall()
-                body = "آمار ادد ثبت‌شده توسط ربات\\nمجموع اعضای ثبت‌شده: " + str(row["total"])
+                body = "آمار ادد ثبت‌شده توسط ربات\nمجموع اعضای ثبت‌شده: " + str(row["total"])
                 for item in top:
-                    body += f"\\n• شناسه {item['inviter_id']}: {item['total']} عضو"
+                    body += f"\n• شناسه {item['inviter_id']}: {item['total']} عضو"
                 if not top:
-                    body += "\\nهنوز داده‌ای ثبت نشده است."
+                    body += "\nهنوز داده‌ای ثبت نشده است."
             else:
                 body = "این گزینه را داخل گروه اجرا کنید."
         elif action in ("config", "night_mode", "owners", "special_members",
