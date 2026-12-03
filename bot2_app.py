@@ -326,8 +326,10 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     q = update.callback_query
     if not q:
         return
-    await q.answer()
     data = q.data or ""
+    if not data.startswith(("panel:", "toggle:", "do:")):
+        return
+    await q.answer()
     chat = q.message.chat if q.message else None
     if data.startswith("panel:"):
         section = data.split(":",1)[1]

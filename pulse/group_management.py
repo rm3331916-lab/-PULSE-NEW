@@ -1,4 +1,4 @@
-"""PULSE BOT 2 group management: panel, moderation, stats and anti-treason."""
+"""PULSE group management: panel, moderation, stats and anti-treason."""
 from __future__ import annotations
 
 import html
@@ -697,7 +697,7 @@ async def moderation_and_text_handler(update: Update, context: ContextTypes.DEFA
             import random
             await msg.reply_text(random.choice(BOT_CALL_RESPONSES))
             return
-        # Persian text shortcuts for PULSE BOT 2 (ordinary group messages).
+        # Persian text shortcuts for PULSE (ordinary group messages).
         # Normalize Arabic Yeh/Kaf and half-spaces so common keyboard variants work.
         shortcut = raw.translate(str.maketrans({"ي":"ی", "ك":"ک"}))
         shortcut = re.sub(r"\s+", " ", shortcut.replace("\u200c", " ")).strip()
@@ -1125,7 +1125,7 @@ async def management_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             except ValueError: pass
         try:
             await context.bot.send_message(OWNER_ID,
-                f"درخواست اشتراک PULSE BOT 2\nگروه: {chat.title or chat.id} ({chat.id})\nدرخواست: {months} ماه\nدرخواست‌کننده: {q.from_user.full_name} ({q.from_user.id})")
+                f"درخواست اشتراک PULSE\nگروه: {chat.title or chat.id} ({chat.id})\nدرخواست: {months} ماه\nدرخواست‌کننده: {q.from_user.full_name} ({q.from_user.id})")
             await q.answer("درخواست اشتراک برای پشتیبانی ارسال شد.")
         except TelegramError:
             await q.answer("ارسال درخواست ممکن نشد؛ ابتدا گفت‌وگوی خصوصی ربات را شروع کنید.",show_alert=True)
