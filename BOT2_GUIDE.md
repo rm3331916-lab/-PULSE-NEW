@@ -36,6 +36,7 @@ For durable settings and subscription records across replacement of the service 
 - \`/truthdare\`, \`/voicetest\`, \`/voicestop\`
 
 Persian plain-text aliases include \`پنل\`, \`راهنما\`, \`تنظیمات\`, \`امنیت\`, \`مدیران\`, \`اخطار\`, \`سکوت\`, \`رفع سکوت\`, \`مسدودسازی\`, \`رفع مسدودی\`, \`اخراج\`, \`خوشامدگویی\`, \`فیلتر\`, \`فیلترها\`, \`حذف فیلتر\`, \`قفل\`, \`گزارش\`, \`اشتراک\`, \`پشتیبانی\`, and \`شناسه\`.
+- Channel membership is checked for group-management commands used by admins. Game, voice, help, ping, and basic ID commands are not blocked by that management gate; ordinary members are not required to join the channel.
 
 Owner-only commands:
 - \`/owner\`
@@ -46,7 +47,10 @@ Owner-only commands:
 
 - Flood detection uses a short in-memory time window and deletes the triggering message, then attempts a short mute.
 - Repeated identical messages and a small set of obvious scam phrases can be deleted.
-- Link and forwarded-message locks are separate group settings and are off by default.
+- Link and forwarded-message locks are separate group settings and are off by default. Their panel action can be cycled between delete-only, a five-minute mute, and a ban.
+- The global **قفل گروه / باز کردن گروه** control is separate from content locks. Locking disables message sending for ordinary members through Telegram's default chat permissions; administrators retain their admin privileges. Unlocking restores the exact default permissions saved before the lock.
+- Media, text, Persian/English character, username, hashtag, location, emoji, inline-bot, and video-note restrictions are available in the five lock pages.
+- The profanity matcher uses a small built-in Persian word list; review it for your group's language before enabling it.
 - Admin messages and the configured owner are exempt.
 - Thresholds are intentionally conservative to reduce false positives.
 

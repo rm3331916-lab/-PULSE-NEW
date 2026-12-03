@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import contextmanager
 import json
 import html
 import logging
@@ -59,6 +60,20 @@ PERSIAN_COMMAND_ALIASES = {
     "آمار": "report", "آمار گروه": "report",
 }
 
+# Only group-management commands require channel membership. Game, voice, help,
+# and basic information commands remain usable without joining the channel.
+CHANNEL_GATED_COMMANDS = frozenset(set(PERSIAN_COMMAND_ALIASES.values()) - {"start", "help", "ping", "id"})
+
+def requires_channel_membership(text: str) -> bool:
+    """Whether a group message invokes a channel-gated management command."""
+    value = text.strip()
+    if value.startswith("/"):
+        command = value.split(maxsplit=1)[0][1:].split("@", 1)[0].casefold()
+        return command in CHANNEL_GATED_COMMANDS
+    resolved = resolve_text_alias(value)
+    return bool(resolved and resolved[0] in CHANNEL_GATED_COMMANDS)
+
+
 def fancy_button_label(text: str) -> str:
     """Apply PULSE decorative typography to Telegram inline-button labels."""
     return f"『𓆩 {text} 𓆪』"
@@ -83,11 +98,20 @@ def resolve_text_alias(value: str):
 
 
 # SQLite operations are deliberately small and local. No network calls are made here.
-def db() -> sqlite3.Connection:
+@contextmanager
+def db():
+    """Open one SQLite connection per operation and always close it."""
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(DB_PATH, timeout=5)
     conn.row_factory = sqlite3.Row
-    return conn
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 def init_db() -> None:
     with db() as c:
@@ -116,6 +140,18 @@ def init_db() -> None:
         CREATE TABLE IF NOT EXISTS filters(
             chat_id INTEGER NOT NULL, keyword TEXT NOT NULL, response TEXT NOT NULL,
             PRIMARY KEY(chat_id,keyword)
+        );
+        CREATE TABLE IF NOT EXISTS panel_flags(
+            chat_id INTEGER NOT NULL, flag_key TEXT NOT NULL,
+            enabled INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY(chat_id,flag_key)
+        );
+        CREATE TABLE IF NOT EXISTS group_lock_state(
+            chat_id INTEGER PRIMARY KEY,
+            locked INTEGER NOT NULL DEFAULT 0,
+            original_permissions TEXT NOT NULL DEFAULT '{}',
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
         CREATE TABLE IF NOT EXISTS subscriptions(
             chat_id INTEGER PRIMARY KEY, plan TEXT NOT NULL DEFAULT 'uninstalled',
@@ -183,6 +219,104 @@ def set_setting(chat_id: int, key: str, value: int) -> None:
 def is_owner(user_id: int) -> bool:
     return user_id == OWNER_ID
 
+def get_panel_flags(chat_id: int) -> dict:
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT flag_key,enabled FROM panel_flags WHERE chat_id=?", (chat_id,)
+        ).fetchall()
+    return {row["flag_key"]: int(row["enabled"]) for row in rows}
+
+def set_panel_flag(chat_id: int, key: str, enabled: int) -> None:
+    set_panel_value(chat_id, key, int(bool(enabled)))
+
+def set_panel_value(chat_id: int, key: str, value: int) -> None:
+    ensure_group(chat_id)
+    with db() as conn:
+        conn.execute(
+            "INSERT INTO panel_flags(chat_id,flag_key,enabled) VALUES(?,?,?) "
+            "ON CONFLICT(chat_id,flag_key) DO UPDATE SET enabled=excluded.enabled,updated_at=CURRENT_TIMESTAMP",
+            (chat_id, key, int(value)),
+        )
+        conn.commit()
+
+CHAT_PERMISSION_FIELDS = (
+    "can_send_messages", "can_send_audios", "can_send_documents",
+    "can_send_photos", "can_send_videos", "can_send_video_notes",
+    "can_send_voice_notes", "can_send_polls", "can_send_other_messages",
+    "can_add_web_page_previews", "can_change_info", "can_invite_users",
+    "can_pin_messages", "can_manage_topics",
+)
+
+def get_group_lock_state(chat_id: int) -> tuple[bool, dict]:
+    with db() as conn:
+        row = conn.execute(
+            "SELECT locked,original_permissions FROM group_lock_state WHERE chat_id=?",
+            (chat_id,),
+        ).fetchone()
+    if not row:
+        return False, {}
+    try:
+        saved = json.loads(row["original_permissions"] or "{}")
+    except (TypeError, ValueError):
+        saved = {}
+    return bool(row["locked"]), saved if isinstance(saved, dict) else {}
+
+def save_group_lock_state(chat_id: int, locked: bool, permissions: dict) -> None:
+    with db() as conn:
+        conn.execute(
+            "INSERT INTO group_lock_state(chat_id,locked,original_permissions) VALUES(?,?,?) "
+            "ON CONFLICT(chat_id) DO UPDATE SET locked=excluded.locked,"
+            "original_permissions=excluded.original_permissions,updated_at=CURRENT_TIMESTAMP",
+            (chat_id, int(locked), json.dumps(permissions, ensure_ascii=False)),
+        )
+        conn.commit()
+
+async def toggle_group_lock(chat_id: int, bot) -> bool:
+    """Lock/unlock ordinary members while preserving the group's original default permissions."""
+    locked, original = get_group_lock_state(chat_id)
+    if not locked:
+        group = await bot.get_chat(chat_id)
+        current = getattr(group, "permissions", None)
+        if current is None:
+            raise ValueError("تنظیمات فعلی دسترسی گروه از تلگرام دریافت نشد.")
+        snapshot = {field: getattr(current, field, None) for field in CHAT_PERMISSION_FIELDS}
+        if all(value is None for value in snapshot.values()):
+            raise ValueError("تنظیمات فعلی دسترسی گروه قابل ذخیره‌سازی نیست.")
+        await bot.set_chat_permissions(
+            chat_id=chat_id,
+            permissions=ChatPermissions(can_send_messages=False),
+        )
+        save_group_lock_state(chat_id, True, snapshot)
+        return True
+
+    if not original:
+        raise ValueError("تنظیمات قبلی گروه موجود نیست؛ برای جلوگیری از تغییر ناخواسته، بازکردن خودکار انجام نشد.")
+    restored = ChatPermissions(**{
+        field: original[field] for field in CHAT_PERMISSION_FIELDS if field in original
+    })
+    await bot.set_chat_permissions(chat_id=chat_id, permissions=restored)
+    save_group_lock_state(chat_id, False, {})
+    return False
+
+def group_lock_button(chat_id: int) -> InlineKeyboardButton:
+    locked, _ = get_group_lock_state(chat_id)
+    label = "باز کردن گروه" if locked else "قفل گروه"
+    return InlineKeyboardButton(fancy_button_label(label), callback_data="group_lock:toggle")
+
+def action_mode_button(chat_id: int, key: str, label: str) -> InlineKeyboardButton:
+    names = ("حذف پیام", "سکوت ۵ دقیقه", "بن")
+    mode = get_panel_flags(chat_id).get("action_" + key, 0)
+    return InlineKeyboardButton(
+        fancy_button_label(f"{label}: {names[mode] if 0 <= mode < len(names) else names[0]}"),
+        callback_data=f"mode:{key}",
+    )
+
+def panel_flag_button(label: str, key: str, flags: dict) -> InlineKeyboardButton:
+    return InlineKeyboardButton(
+        fancy_button_label(f"『𓆩{toggle(flags.get(key, 0))}{label}𓆪』"),
+        callback_data=f"flag:{key}",
+    )
+
 async def is_group_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
     chat, user = update.effective_chat, update.effective_user
     if not chat or not user:
@@ -198,12 +332,24 @@ async def is_group_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         return False
 
 async def is_group_installed(chat_id: int) -> bool:
-    with db() as c:
-        row = c.execute("SELECT expires_at FROM group_installations WHERE chat_id=?", (chat_id,)).fetchone()
-    if not row:
+    """Return whether either an installation or an owner-granted subscription is active."""
+    with db() as conn:
+        row = conn.execute(
+            "SELECT expires_at FROM group_installations WHERE chat_id=?", (chat_id,)
+        ).fetchone()
+        if row is None:
+            row = conn.execute(
+                "SELECT expires_at FROM subscriptions WHERE chat_id=? "
+                "AND plan NOT IN ('uninstalled', 'free')",
+                (chat_id,),
+            ).fetchone()
+    if not row or not row["expires_at"]:
         return False
     try:
-        return datetime.fromisoformat(row["expires_at"]) > datetime.now(timezone.utc)
+        expires_at = datetime.fromisoformat(row["expires_at"])
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        return expires_at > datetime.now(timezone.utc)
     except (TypeError, ValueError):
         return False
 
@@ -248,15 +394,19 @@ def panel_footer(rows: list[list[InlineKeyboardButton]], back: str | None = "pan
     rows.append(nav)
     return InlineKeyboardMarkup(rows)
 def main_keyboard(owner: bool = False) -> InlineKeyboardMarkup:
+    # Main menu rebuilt around the requested Persian sections.
     rows = [
-        [InlineKeyboardButton(fancy_button_label("مدیریت گروه"), callback_data="panel:group"), InlineKeyboardButton(fancy_button_label("تنظیمات"), callback_data="panel:settings")],
-        [InlineKeyboardButton(fancy_button_label("امنیت و ضداسپم"), callback_data="panel:security"), InlineKeyboardButton(fancy_button_label("مدیران و دسترسی‌ها"), callback_data="panel:admins")],
-        [InlineKeyboardButton(fancy_button_label("اعضا و فیلترها"), callback_data="panel:members"), InlineKeyboardButton(fancy_button_label("گزارش و آمار"), callback_data="panel:stats")],
-        [InlineKeyboardButton(fancy_button_label("اشتراک"), callback_data="panel:subscription"), InlineKeyboardButton(fancy_button_label("پشتیبانی"), callback_data="panel:support")],
+        [InlineKeyboardButton(fancy_button_label("لیست ها"), callback_data="panel:lists:1")],
+        [InlineKeyboardButton(fancy_button_label("تنظیمات"), callback_data="panel:settings"),
+         InlineKeyboardButton(fancy_button_label("راهنما"), callback_data="panel:help")],
+        [InlineKeyboardButton(fancy_button_label("پشتیبانی"), callback_data="panel:support"),
+         InlineKeyboardButton(fancy_button_label("سخنگو و فان"), callback_data="panel:speaker")],
+        [InlineKeyboardButton(fancy_button_label("تایید و بستن"), callback_data="panel:close")],
     ]
     if owner:
         rows.insert(0, [InlineKeyboardButton(fancy_button_label("پنل مالک ربات"), callback_data="panel:owner")])
-    return panel_footer(rows, back=None)
+    return InlineKeyboardMarkup(rows)
+
 def toggle(v: int) -> str:
     """Show enabled settings with a filled star and disabled settings with an empty star."""
     return "★" if v else "☆"
@@ -356,8 +506,11 @@ async def nickname_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
 async def ping(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     chat = update.effective_chat
-    if chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP) and not await require_admin(update, context):
-        return
+    if chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
+        # Ping is a basic status check, not a management action; it does not
+        # require channel membership, but remains limited to installed groups/admins.
+        if not await is_group_installed(chat.id) or not await is_group_admin(update, context):
+            return
     await update.effective_message.reply_text("PULSE BOT 2: اتصال برقرار است.")
 
 async def show_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -662,19 +815,186 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
     if not chat: return
     gid = chat.id
     s = settings(gid) if chat.type in (ChatType.GROUP, ChatType.SUPERGROUP) else {}
+    flags = get_panel_flags(gid) if chat.type in (ChatType.GROUP, ChatType.SUPERGROUP) else {}
     owner = bool(update.effective_user and is_owner(update.effective_user.id))
     if section == "home":
         text = panel_header("پنل مدیریت PULSE", update, "بخش موردنظر را انتخاب کن.")
         markup = main_keyboard(owner)
+    elif section.startswith("lists"):
+        page = 2 if section.endswith("2") else 1
+        if page == 1:
+            entries = [
+                ("پیکربندی", "do:config"),
+                ("22:50", "do:night_mode"),
+                ("مالكين 1", "do:owners"),
+                ("مدیران", "do:admins"),
+                ("اعضای ویژه", "do:special_members"),
+                ("لیست اخطار", "do:warnings"),
+                ("بن شده ها", "do:banned"),
+                ("سکوت شده ها", "do:muted"),
+                ("فعالیت مدیران", "stats:view:admins"),
+            ]
+        else:
+            entries = [
+                ("اشتراک لینک", "do:invite"),
+                ("قوانین گروه", "do:rules"),
+                ("اعضا معاف از جوين", "do:join_exempt"),
+                ("اطلاعات تکمیلی", "do:group_info"),
+                ("آمار چت", "stats:home"),
+                ("آمار ادد", "do:add_stats"),
+                ("لیست تک", "do:single_list"),
+                ("اعضا معاف از ادد", "do:add_exempt"),
+                ("ورود ممنوع", "do:blocked_join"),
+                ("فیلتر کلمات", "do:filters"),
+            ]
+        rows = [[InlineKeyboardButton(fancy_button_label(label), callback_data=callback)]
+                for label, callback in entries]
+        rows.append([InlineKeyboardButton(fancy_button_label("صفحه قبل" if page == 2 else "صفحه بعد"),
+                                          callback_data=f"panel:lists:{1 if page == 2 else 2}")])
+        text = panel_header("لیست ها | صفحه " + str(page), update)
+        markup = panel_footer(rows)
+    elif section == "speaker":
+        flags = get_panel_flags(gid) if chat.type in (ChatType.GROUP, ChatType.SUPERGROUP) else {}
+        nickname = s.get("bot_nickname") or "ثبت نشده"
+        hint = (f"لقب ربات: {nickname}\n"
+                f"چت خودکار: {'فعال' if flags.get('speaker_auto_chat') else 'غیرفعال'}\n"
+                f"حالت خودکار: {'ثابت' if flags.get('speaker_auto_mode') else 'متغیر'}\n"
+                f"کلمات خودکار: از ربات\nزمان خودکار: 3 دقیقه\n"
+                f"چت واکنشی: {'فعال' if flags.get('speaker_reactive') else 'غیرفعال'}\n"
+                "کلمات واکنشی: از ربات\nزمان واکنشی: 20 ثانیه\n\n"
+                "چت خودکار و واکنشی تا اتصال موتور پاسخ‌گو غیرفعال‌اند و دکمه‌هایشان فقط وضعیت عدم آمادگی را اعلام می‌کنند. "
+                "پخش صوتی نیز تا اتصال PULSE ACCOUNT و ویس‌چت در دسترس نیست.")
+        rows = [
+            [panel_flag_button("چت خودکار", "speaker_auto_chat", flags)],
+            [panel_flag_button("حالت خودکار ثابت/متغیر", "speaker_auto_mode", flags)],
+            [panel_flag_button("چت واکنشی", "speaker_reactive", flags)],
+            [InlineKeyboardButton(fancy_button_label("راهنمای تنظیم سخنگو"), callback_data="panel:speaker_help")],
+        ]
+        text = panel_header("سخنگو و فان", update, hint)
+        markup = panel_footer(rows)
+    elif section == "speaker_help":
+        text = panel_header("راهنمای سخنگو", update,
+            "برای پخش صدا باید حساب PULSE ACCOUNT به ویس‌چت گروه متصل باشد و سرویس صوتی سالم پاسخ دهد. "
+            "در وضعیت فعلی این اتصال تأیید نشده است؛ بنابراین دکمه آزمایشی یا پخش ساختگی ارائه نمی‌شود.")
+        markup = panel_footer([])
+    elif section == "help":
+        text = panel_header("راهنما", update,
+            "متن نهایی راهنما هنوز طبق درخواست مالک تنظیم نشده است. راهنمای فعلی از دستور /help در دسترس است.")
+        markup = panel_footer([[InlineKeyboardButton(fancy_button_label("بازکردن راهنمای فعلی"), callback_data="help:0")]])
     elif section == "group":
         text = panel_header("مدیریت گروه", update)
         markup = panel_footer([[InlineKeyboardButton(fancy_button_label("تنظیمات گروه"), callback_data="panel:settings"), InlineKeyboardButton(fancy_button_label("امنیت و ضداسپم"), callback_data="panel:security")], [InlineKeyboardButton(fancy_button_label("مدیران و دسترسی‌ها"), callback_data="panel:admins"), InlineKeyboardButton(fancy_button_label("اعضا و فیلترها"), callback_data="panel:members")], [InlineKeyboardButton(fancy_button_label("گزارش و آمار"), callback_data="panel:stats")]])
     elif section == "settings":
-        text = panel_header("تنظیمات گروه", update)
-        markup = panel_footer([[InlineKeyboardButton(fancy_button_label(f"{toggle(s.get('welcome',1))}خوشامدگویی:"), callback_data="toggle:welcome:settings"), InlineKeyboardButton(fancy_button_label(f"{toggle(s.get('anti_spam',1))}ضداسپم:"), callback_data="toggle:anti_spam:settings")], [InlineKeyboardButton(fancy_button_label(f"{toggle(s.get('anti_flood',1))}ضدسیل:"), callback_data="toggle:anti_flood:settings"), InlineKeyboardButton(fancy_button_label(f"{toggle(s.get('lock_links',0))}قفل لینک:"), callback_data="toggle:lock_links:settings")], [InlineKeyboardButton(fancy_button_label(f"{toggle(s.get('lock_forward',0))}قفل فوروارد:"), callback_data="toggle:lock_forward:settings")]])
-    elif section == "security":
-        text = panel_header("امنیت و ضداسپم", update)
-        markup = panel_footer([[InlineKeyboardButton(fancy_button_label(f"{toggle(s.get('anti_spam',1))}ضداسپم:"), callback_data="toggle:anti_spam:security"), InlineKeyboardButton(fancy_button_label(f"{toggle(s.get('anti_flood',1))}ضدسیل:"), callback_data="toggle:anti_flood:security")], [InlineKeyboardButton(fancy_button_label(f"{toggle(s.get('lock_links',0))}قفل لینک:"), callback_data="toggle:lock_links:security"), InlineKeyboardButton(fancy_button_label(f"{toggle(s.get('lock_forward',0))}قفل فوروارد:"), callback_data="toggle:lock_forward:security")]])
+        text = panel_header("تنظیمات پیشرفته | صفحه ۱", update,
+            "گزینه‌های مشخص‌شده از تنظیمات ذخیره‌شده گروه خوانده می‌شوند.")
+        rows = [
+            [InlineKeyboardButton(fancy_button_label("صفحه ۱ · قفل سراسری"), callback_data="panel:settings:1")],
+            [panel_flag_button("وضعیت قفل خودکار", "auto_lock", flags)],
+            [panel_flag_button("پاکسازی خودکار", "auto_cleanup", flags)],
+            [panel_flag_button("سخت‌گیری اصلی", "strict_primary", flags),
+             panel_flag_button("سخت‌گیری فرعی", "strict_secondary", flags)],
+            [panel_flag_button("خوشامدگویی", "welcome", {**flags, "welcome": s.get("welcome", 1)}),
+             panel_flag_button("ضداسپم", "anti_spam", {**flags, "anti_spam": s.get("anti_spam", 1)})],
+            [panel_flag_button("ضدسیل", "anti_flood", {**flags, "anti_flood": s.get("anti_flood", 1)})],
+            [InlineKeyboardButton(fancy_button_label("صفحات تنظیمات ۲ و ۳"), callback_data="panel:settings:2")],
+            [InlineKeyboardButton(fancy_button_label("صفحه تنظیمات ۳"), callback_data="panel:settings:3")],
+            [InlineKeyboardButton(fancy_button_label("قفل‌ها و رسانه‌ها"), callback_data="panel:locks:1")],
+            [InlineKeyboardButton(fancy_button_label("قفل‌های گروه"), callback_data="panel:grouplocks:1")],
+        ]
+        markup = panel_footer(rows)
+    elif section.startswith("settings:"):
+        page = section.split(":")[-1]
+        flags = get_panel_flags(gid) if chat.type in (ChatType.GROUP, ChatType.SUPERGROUP) else {}
+        known_pages = {
+            "1": [
+                ("قفل سراسری", "global_lock"),
+                ("وضعیت قفل خودکار", "auto_lock"),
+                ("سخت‌گیری اصلی", "strict_primary"),
+                ("سخت‌گیری فرعی", "strict_secondary"),
+            ],
+            "2": [
+                ("قفل ویرایش رسانه", "media_edit_lock"),
+                ("مقام‌ها با خروج پاک بشه", "clear_rank_on_leave"),
+                ("پیام‌ها با اخراج پاک بشه", "delete_on_kick"),
+                ("ارسال با عنوان", "send_as_title"),
+            ],
+            "3": [
+                ("وضعیت نظرسنجی", "poll_status"),
+                ("ویرایش نظرسنجی: حذف شود", "delete_poll_edits"),
+                ("خوشامدگویی گروه", "welcome"),
+                ("دعوت به بازگشت", "return_invite"),
+                ("حذف پیام ربات", "delete_bot_messages"),
+                ("وضعیت هرزنامه", "anti_spam"),
+            ],
+        }
+        entries = known_pages.get(page)
+        if not entries:
+            text = panel_header("تنظیمات پیشرفته", update,
+                "جزئیات صفحات ۴ تا ۷ در مشخصات تأییدشده موجود نیست؛ برای جلوگیری از ساخت گزینه‌های حدسی، این صفحات هنوز ساخته نشده‌اند.")
+            markup = panel_footer([[InlineKeyboardButton(fancy_button_label("صفحه ۱"), callback_data="panel:settings:1")]])
+        else:
+            rows = [
+                [group_lock_button(gid)] if key == "global_lock"
+                else [panel_flag_button(label, key, {**flags, **s})]
+                for label, key in entries
+            ]
+            nav = []
+            if page != "1": nav.append(InlineKeyboardButton(fancy_button_label("صفحه قبل"), callback_data=f"panel:settings:{int(page)-1}"))
+            if page != "3": nav.append(InlineKeyboardButton(fancy_button_label("صفحه بعد"), callback_data=f"panel:settings:{int(page)+1}"))
+            if nav: rows.append(nav)
+            text = panel_header(f"تنظیمات پیشرفته | صفحه {page}", update,
+                "فقط گزینه‌های متصل به رفتار واقعی ذخیره و اجرا می‌شوند؛ گزینه‌های تکمیل‌نشده هنگام لمس، پیام عدم پشتیبانی نشان می‌دهند.")
+            markup = panel_footer(rows)
+    elif section.startswith("locks:"):
+        page = int(section.split(":")[-1]) if section.split(":")[-1].isdigit() else 1
+        flags = get_panel_flags(gid) if chat.type in (ChatType.GROUP, ChatType.SUPERGROUP) else {}
+        pages = {
+            1: [("یوزرنیم", "lock_username"), ("هشتگ", "lock_hashtag")],
+            2: [("فارسی", "lock_persian"), ("انگلیسی", "lock_english"),
+                ("فحش", "lock_profanity"), ("موقعیت", "lock_location"), ("ایموجی", "lock_emoji")],
+            3: [("متن", "lock_text"), ("گیف", "lock_animation"),
+                ("مخاطب", "lock_contact"), ("عکس", "lock_photo")],
+            4: [("فیلم", "lock_video"), ("صدا", "lock_audio"),
+                ("موزیک", "lock_music"), ("بازی", "lock_game")],
+            5: [("استیکر", "lock_sticker"), ("فایل", "lock_document"),
+                ("اینلاین", "lock_inline"), ("سلفی/ویدئوی گرد", "lock_selfie")],
+        }
+        entries = pages.get(page, pages[1])
+        rows = [[panel_flag_button(label, key, {**flags, **s}) for label, key in entries[i:i+2]]
+                for i in range(0, len(entries), 2)]
+        if page == 4:
+            rows.extend([
+                [panel_flag_button("قفل لینک", "lock_links", {**flags, **s}),
+                 action_mode_button(gid, "link", "حالت لینک")],
+                [panel_flag_button("قفل فوروارد", "lock_forward", {**flags, **s}),
+                 action_mode_button(gid, "forward", "حالت فوروارد")],
+            ])
+        nav = []
+        if page > 1: nav.append(InlineKeyboardButton(fancy_button_label("صفحه قبل"), callback_data=f"panel:locks:{page-1}"))
+        if page < 5: nav.append(InlineKeyboardButton(fancy_button_label("صفحه بعد"), callback_data=f"panel:locks:{page+1}"))
+        if nav: rows.append(nav)
+        text = panel_header(f"قفل‌ها | صفحه {page}", update,
+            "قفل‌های رسانه‌ای، متن، زبان، یوزرنیم، هشتگ و موقعیت به بررسی پیام‌ها متصل‌اند. "
+            "حالت لینک و فوروارد بین حذف پیام، سکوت ۵ دقیقه‌ای و بن جابه‌جا می‌شود. "
+            "«سلفی/ویدئوی گرد» از نوع Video Note تلگرام استفاده می‌کند.")
+        markup = panel_footer(rows)
+    elif section.startswith("grouplocks:"):
+        page = int(section.split(":")[-1]) if section.split(":")[-1].isdigit() else 1
+        groups = {
+            1: ["دستورات", "اکو", "ربات", "خدمات", "دعوت", "ورودی", "استوری", "نظرسنجی", "تبچی", "تکرار"],
+            2: ["چک لیست", "ایمیل", "قالب بندی", "میهمان", "لا يوفوتو"],
+            3: ["پیام کانال", "پیام عنوان", "کامند", "ریپلای", "اسپویلر", "ویرایش"],
+        }
+        labels = groups.get(page, groups[1])
+        rows = [[InlineKeyboardButton(fancy_button_label(label), callback_data="unsupported:grouplock")]
+                for label in labels]
+        nav = []
+        if page > 1: nav.append(InlineKeyboardButton(fancy_button_label("صفحه قبل"), callback_data=f"panel:grouplocks:{page-1}"))
+        if page < 3: nav.append(InlineKeyboardButton(fancy_button_label("صفحه بعد"), callback_data=f"panel:grouplocks:{page+1}"))
+        if nav: rows.append(nav)
+        text = panel_header(f"قفل‌های گروه | صفحه {page}", update,
+            "این موارد هنوز موتور اجرایی و ذخیره‌سازی اختصاصی ندارند؛ با لمس هر مورد، وضعیت عدم پشتیبانی اعلام می‌شود.")
+        markup = panel_footer(rows)
     elif section == "admins":
         text = panel_header("مدیران و دسترسی‌ها", update)
         markup = panel_footer([[InlineKeyboardButton(fancy_button_label("نمایش مدیران"), callback_data="do:admins")], [InlineKeyboardButton(fancy_button_label("راهنمای دسترسی ربات"), callback_data="do:permissions")]])
@@ -707,8 +1027,6 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     if not q:
         return
     data = q.data or ""
-    if not data.startswith("install:plan:"):
-        await q.answer()
     if data.startswith("install:plan:"):
         chat = q.message.chat if q.message else None
         if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP) or not is_owner(q.from_user.id):
@@ -729,6 +1047,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             c.execute("INSERT INTO group_installations(chat_id,plan,installed_at,expires_at,installed_by) VALUES(?,?,?,?,?) ON CONFLICT(chat_id) DO UPDATE SET plan=excluded.plan,installed_at=excluded.installed_at,expires_at=excluded.expires_at,installed_by=excluded.installed_by", (chat.id, plan, now.isoformat(), expiry.isoformat(), q.from_user.id))
             c.execute("INSERT INTO subscriptions(chat_id,plan,expires_at,updated_by) VALUES(?,?,?,?) ON CONFLICT(chat_id) DO UPDATE SET plan=excluded.plan,expires_at=excluded.expires_at,updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP", (chat.id, plan, expiry.isoformat(), q.from_user.id))
             c.commit()
+        await q.answer("اشتراک فعال شد.")
         try:
             group = await context.bot.get_chat(chat.id)
             bot_member = await context.bot.get_chat_member(chat.id, context.bot.id)
@@ -749,16 +1068,18 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             await q.edit_message_text(f"اشتراک {plan} برای گروه ثبت شد و نصب فعال است. شناسه گروه: <code>{chat.id}</code>\nتاریخ پایان: {expiry.isoformat()}", parse_mode="HTML")
         return
     if data in ("panel:close", "help:close"):
+        await q.answer()
         if q.message: await q.message.delete()
         return
     if data.startswith("help:"):
         try: page = int(data.split(":", 1)[1])
         except ValueError: page = 0
         page = max(0, min(page, len(HELP_PAGES) - 1))
+        await q.answer()
         await q.edit_message_text(help_page_text(page, q.from_user), reply_markup=help_keyboard(page), parse_mode="HTML", disable_web_page_preview=True)
         return
     chat = q.message.chat if q.message else None
-    if data.startswith(("panel:", "toggle:", "stats:", "do:")) and chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
+    if data.startswith(("panel:", "toggle:", "flag:", "mode:", "unsupported:", "stats:", "do:", "group_lock:")) and chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
         if not await is_group_installed(chat.id):
             await q.answer("ابتدا سازنده باید دستور نصب را اجرا و اشتراک را فعال کند.", show_alert=True)
             return
@@ -780,6 +1101,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             return
         member = await context.bot.get_chat_member(chat.id, q.from_user.id)
         if member.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER) and not is_owner(q.from_user.id):
+            await q.answer("فقط مدیران گروه اجازه دیدن آمار را دارند.", show_alert=True)
             return
         if data == "stats:home":
             view, page = "home", 0
@@ -790,6 +1112,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             except ValueError: page = 0
             if view not in ("today","yesterday","weekly","all","admins","members","top"):
                 view, page = "home", 0
+        await q.answer()
         body, markup, _ = await render_stats(chat.id, q.from_user, context, view, page)
         await q.edit_message_text(body, reply_markup=markup, parse_mode="HTML", disable_web_page_preview=True)
         return
@@ -798,7 +1121,9 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         if chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
             member = await context.bot.get_chat_member(chat.id, q.from_user.id)
             if member.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER) and not is_owner(q.from_user.id):
+                await q.answer("فقط مدیران گروه اجازه استفاده از پنل را دارند.", show_alert=True)
                 return
+        await q.answer()
         fake = Update(update.update_id, callback_query=q)
         await show_panel(fake, context, section)
         return
@@ -808,14 +1133,93 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             return
         member = await context.bot.get_chat_member(chat.id, q.from_user.id)
         if member.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER) and not is_owner(q.from_user.id):
+            await q.answer("فقط مدیران گروه اجازه تغییر تنظیمات را دارند.", show_alert=True)
             return
         parts = data.split(":")
         key = parts[1]
         return_to = parts[2] if len(parts) > 2 and parts[2] in ("settings", "security") else "settings"
         s = settings(chat.id)
         set_setting(chat.id, key, 0 if s.get(key,0) else 1)
+        await q.answer()
         fake = Update(update.update_id, callback_query=q)
         await show_panel(fake, context, return_to)
+        return
+    if data in ("group_lock:toggle", "flag:global_lock"):
+        if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+            await q.answer("قفل گروه فقط داخل گروه قابل تغییر است.", show_alert=True)
+            return
+        try:
+            now_locked = await toggle_group_lock(chat.id, context.bot)
+        except (TelegramError, ValueError, TypeError) as exc:
+            LOG.warning("Could not change group lock for chat_id=%s: %s", chat.id, exc)
+            await q.answer(str(exc) if isinstance(exc, ValueError) else "تغییر وضعیت قفل گروه از طرف تلگرام انجام نشد.", show_alert=True)
+            return
+        await q.answer("گروه قفل شد؛ اعضای عادی نمی‌توانند پیام بفرستند." if now_locked
+                       else "گروه باز شد؛ دسترسی‌های قبلی اعضا برگشت.")
+        fake = Update(update.update_id, callback_query=q)
+        await show_panel(fake, context, "settings:1")
+        return
+    if data.startswith("flag:"):
+        if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+            await q.answer("این تنظیم فقط داخل گروه قابل تغییر است.", show_alert=True)
+            return
+        key = data.split(":", 1)[1]
+        allowed_flags = {
+            "media_edit_lock", "delete_on_kick", "delete_poll_edits",
+            "lock_text", "lock_photo", "lock_animation", "lock_contact", "lock_video",
+            "lock_audio", "lock_music", "lock_game", "lock_sticker", "lock_document",
+            "lock_location", "lock_username", "lock_hashtag", "lock_emoji", "lock_inline",
+            "lock_persian", "lock_english", "lock_profanity", "lock_selfie",
+        }
+        if key in ("welcome", "anti_spam", "anti_flood", "lock_links", "lock_forward"):
+            current = settings(chat.id).get(key, 0)
+            set_setting(chat.id, key, 0 if current else 1)
+        elif key in allowed_flags:
+            current = get_panel_flags(chat.id).get(key, 0)
+            set_panel_flag(chat.id, key, 0 if current else 1)
+        elif key in {
+            "auto_lock", "auto_cleanup", "strict_primary", "strict_secondary",
+            "clear_rank_on_leave", "send_as_title", "poll_status",
+            "return_invite", "delete_bot_messages", "speaker_auto_chat",
+            "speaker_auto_mode", "speaker_reactive",
+        }:
+            await q.answer("این گزینه هنوز به عملکرد واقعی متصل نشده و فعال نشده است.", show_alert=True)
+            return
+        else:
+            await q.answer("این گزینه شناخته‌شده نیست.", show_alert=True)
+            return
+        await q.answer("وضعیت ذخیره شد.")
+        lock_page = {
+            "lock_username": 1, "lock_hashtag": 1,
+            "lock_persian": 2, "lock_english": 2, "lock_profanity": 2,
+            "lock_location": 2, "lock_emoji": 2,
+            "lock_text": 3, "lock_animation": 3, "lock_contact": 3, "lock_photo": 3,
+            "lock_video": 4, "lock_audio": 4, "lock_music": 4, "lock_game": 4,
+            "lock_sticker": 5, "lock_document": 5, "lock_inline": 5, "lock_selfie": 5,
+            "lock_links": 4, "lock_forward": 4,
+        }
+        target = ("speaker" if key.startswith("speaker_") else
+                  f"locks:{lock_page[key]}" if key in lock_page else
+                  f"settings:{2 if key in ('media_edit_lock','clear_rank_on_leave','delete_on_kick','send_as_title') else 3 if key in ('poll_status','delete_poll_edits','return_invite','delete_bot_messages','welcome','anti_spam') else 1}")
+        fake = Update(update.update_id, callback_query=q)
+        await show_panel(fake, context, target)
+        return
+    if data.startswith("mode:"):
+        if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+            await q.answer("این گزینه فقط داخل گروه قابل تغییر است.", show_alert=True)
+            return
+        key = data.split(":", 1)[1]
+        if key not in ("link", "forward"):
+            await q.answer("حالت نامعتبر است.", show_alert=True)
+            return
+        current = get_panel_flags(chat.id).get("action_" + key, 0)
+        set_panel_value(chat.id, "action_" + key, (current + 1) % 3)
+        await q.answer("حالت اقدام ذخیره شد.")
+        fake = Update(update.update_id, callback_query=q)
+        await show_panel(fake, context, "locks:4")
+        return
+    if data == "unsupported:grouplock":
+        await q.answer("این قفل هنوز موتور اجرایی ندارد و فعال نشده است.", show_alert=True)
         return
     if data.startswith("do:"):
         action = data.split(":",1)[1]
@@ -824,6 +1228,41 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 admins = await context.bot.get_chat_administrators(chat.id)
                 body = "مدیران گروه:\n" + "\n".join(
                     f"• {m.user.full_name} — {m.user.id}" for m in admins[:30])
+            else:
+                body = "این گزینه را داخل گروه اجرا کنید."
+        elif action == "warnings":
+            if chat:
+                with db() as c:
+                    rows = c.execute(
+                        "SELECT w.user_id,w.count,s.full_name,s.username FROM warnings w "
+                        "LEFT JOIN seen_members s ON s.chat_id=w.chat_id AND s.user_id=w.user_id "
+                        "WHERE w.chat_id=? AND w.count>0 ORDER BY w.count DESC LIMIT 40",
+                        (chat.id,),
+                    ).fetchall()
+                body = "لیست اخطار\n" + ("\n".join(
+                    f"• {r['full_name'] or r['username'] or r['user_id']} — {r['count']} اخطار"
+                    for r in rows) or "اخطاری ثبت نشده است.")
+            else:
+                body = "این گزینه را داخل گروه اجرا کنید."
+        elif action == "invite":
+            if chat:
+                try:
+                    group = await context.bot.get_chat(chat.id)
+                    invite_link = getattr(group, "invite_link", None) or await context.bot.export_chat_invite_link(chat.id)
+                    body = "لینک دعوت گروه:\n" + invite_link
+                except TelegramError:
+                    body = "ساخت لینک دعوت ممکن نشد؛ دسترسی مدیریت لینک‌ها را بررسی کن."
+            else:
+                body = "این گزینه را داخل گروه اجرا کنید."
+        elif action == "group_info":
+            if chat:
+                try:
+                    group = await context.bot.get_chat(chat.id)
+                    count = await context.bot.get_chat_member_count(chat.id)
+                    body = (f"نام گروه: {group.title or '---'}\nشناسه گروه: {chat.id}\n"
+                            f"نوع گروه: {chat.type}\nتعداد اعضا: {count}")
+                except TelegramError:
+                    body = "دریافت اطلاعات گروه ممکن نشد."
             else:
                 body = "این گزینه را داخل گروه اجرا کنید."
         elif action == "permissions":
@@ -841,8 +1280,41 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             with db() as c:
                 rows = c.execute("SELECT chat_id,title FROM group_settings ORDER BY title LIMIT 40").fetchall()
             body = "گروه‌های ثبت‌شده:\n" + ("\n".join(f"• {r['title'] or 'بدون عنوان'} — {r['chat_id']}" for r in rows) or "گروهی ثبت نشده است.")
+        elif action in ("banned", "muted"):
+            body = ("فهرست کامل اعضای مسدودشده از Bot API فعلی تلگرام قابل دریافت نیست؛ "
+                    "این ربات هنوز فهرست محلی قابل اتکایی از این عملیات نگه نمی‌دارد.")
+        elif action == "add_stats":
+            if chat:
+                with db() as c:
+                    row = c.execute("SELECT COUNT(*) AS total FROM invited_members WHERE chat_id=?", (chat.id,)).fetchone()
+                    top = c.execute(
+                        "SELECT inviter_id,COUNT(*) AS total FROM invited_members WHERE chat_id=? "
+                        "GROUP BY inviter_id ORDER BY total DESC LIMIT 10", (chat.id,)
+                    ).fetchall()
+                body = "آمار ادد ثبت‌شده توسط ربات\nمجموع اعضای ثبت‌شده: " + str(row["total"])
+                for item in top:
+                    body += f"\n• شناسه {item['inviter_id']}: {item['total']} عضو"
+                if not top:
+                    body += "\nهنوز داده‌ای ثبت نشده است."
+            else:
+                body = "این گزینه را داخل گروه اجرا کنید."
+        elif action in ("config", "night_mode", "owners", "special_members",
+                        "rules", "join_exempt", "single_list", "add_exempt", "blocked_join"):
+            explanations = {
+                "config": "فهرست پیکربندی پیشرفته هنوز به تنظیمات واقعی متصل نشده است.",
+                "night_mode": "گزینه 22:50 در حال حاضر در کد، زمان‌بندی یا وضعیت ذخیره‌شده‌ای ندارد.",
+                "owners": "اطلاعات «مالكين 1» در ساختار فعلی پایگاه داده تعریف نشده است.",
+                "special_members": "فهرست اعضای ویژه هنوز در پایگاه داده ثبت نمی‌شود.",
+                "rules": "قوانین گروه هنوز در پایگاه داده این نسخه ذخیره نشده است.",
+                "join_exempt": "فهرست معافیت جوین هنوز پیاده‌سازی نشده است.",
+                "single_list": "لیست تک هنوز تعریف و ذخیره‌سازی نشده است.",
+                "add_exempt": "فهرست معافیت ادد هنوز پیاده‌سازی نشده است.",
+                "blocked_join": "فهرست ورود ممنوع هنوز در پایگاه داده ثبت نمی‌شود.",
+            }
+            body = explanations[action]
         else:
             body = "درخواست ناشناخته."
+        await q.answer()
         title, sep, detail = body.partition("\n")
         actor = html.escape(q.from_user.full_name or "کاربر")
         panel_body = f'<b>{html.escape(title)}</b>\nدرخواست توسط: <a href="tg://user?id={q.from_user.id}">{actor}</a>'
@@ -963,7 +1435,10 @@ async def ban_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     target = await target_or_silent(update, context, protect_group_admins=True)
     if not target: return
     try:
-        await context.bot.ban_chat_member(update.effective_chat.id,target.id)
+        await context.bot.ban_chat_member(
+            update.effective_chat.id, target.id,
+            revoke_messages=bool(get_panel_flags(update.effective_chat.id).get("delete_on_kick", 0)),
+        )
         await update.effective_message.reply_text(f"کاربر {target_mention(target)} مسدود شد.",parse_mode="HTML")
     except TelegramError:
         await update.effective_message.reply_text("مسدودسازی انجام نشد.")
@@ -986,7 +1461,10 @@ async def kick_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     target = await target_or_silent(update, context, protect_group_admins=True)
     if not target: return
     try:
-        await context.bot.ban_chat_member(update.effective_chat.id,target.id)
+        await context.bot.ban_chat_member(
+            update.effective_chat.id, target.id,
+            revoke_messages=bool(settings(update.effective_chat.id).get("delete_on_kick", 0)),
+        )
         await context.bot.unban_chat_member(update.effective_chat.id,target.id,only_if_banned=True)
         await update.effective_message.reply_text(f"کاربر {target_mention(target)} از گروه اخراج شد.",parse_mode="HTML")
     except TelegramError:
@@ -1060,11 +1538,22 @@ async def grant_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     if len(context.args) < 2 or not context.args[0].lstrip("-").isdigit() or not context.args[1].isdigit():
         await update.effective_message.reply_text("فرمت: /grant CHAT_ID روز"); return
     chat_id, days = int(context.args[0]), max(1,min(int(context.args[1]),3650))
-    expiry = (datetime.now(timezone.utc)+timedelta(days=days)).isoformat()
+    now = datetime.now(timezone.utc)
+    expiry = (now + timedelta(days=days)).isoformat()
     with db() as c:
-        c.execute("INSERT INTO subscriptions(chat_id,plan,expires_at,updated_by) VALUES(?,?,?,?) "
-                  "ON CONFLICT(chat_id) DO UPDATE SET plan='premium',expires_at=excluded.expires_at,updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP",
-                  (chat_id,"premium",expiry,OWNER_ID)); c.commit()
+        c.execute(
+            "INSERT INTO subscriptions(chat_id,plan,expires_at,updated_by) VALUES(?,?,?,?) "
+            "ON CONFLICT(chat_id) DO UPDATE SET plan='premium',expires_at=excluded.expires_at,"
+            "updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP",
+            (chat_id, "premium", expiry, OWNER_ID),
+        )
+        c.execute(
+            "INSERT INTO group_installations(chat_id,plan,installed_at,expires_at,installed_by) "
+            "VALUES(?,?,?,?,?) ON CONFLICT(chat_id) DO UPDATE SET plan=excluded.plan,"
+            "installed_at=excluded.installed_at,expires_at=excluded.expires_at,installed_by=excluded.installed_by",
+            (chat_id, "premium", now.isoformat(), expiry, OWNER_ID),
+        )
+        c.commit()
     await update.effective_message.reply_text(f"اشتراک گروه {chat_id} برای {days} روز ثبت شد.")
 
 async def revoke_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1074,12 +1563,24 @@ async def revoke_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         await update.effective_message.reply_text("فرمت: /revoke CHAT_ID"); return
     gid = int(context.args[0])
     with db() as c:
-        c.execute("UPDATE subscriptions SET plan='free',expires_at=NULL,updated_by=? WHERE chat_id=?", (OWNER_ID,gid)); c.commit()
+        c.execute(
+            "UPDATE subscriptions SET plan='free',expires_at=NULL,updated_by=?,"
+            "updated_at=CURRENT_TIMESTAMP WHERE chat_id=?",
+            (OWNER_ID, gid),
+        )
+        c.execute("DELETE FROM group_installations WHERE chat_id=?", (gid,))
+        c.commit()
     await update.effective_message.reply_text(f"اشتراک ویژه گروه {gid} لغو شد.")
 
 SPAM_PATTERNS = (
     re.compile(r"(?:crypto|casino|betting|giveaway|airdrop|double your money|free prize)", re.I),
 )
+
+# A small conservative Persian profanity matcher; administrators can expand this list in code.
+PERSIAN_PROFANITY = ("کص", "کسکش", "کیر", "جنده", "حرومزاده", "گوه")
+def contains_persian_profanity(value: str) -> bool:
+    normalized = re.sub(r"\s+", "", value.casefold())
+    return any(term in normalized for term in PERSIAN_PROFANITY)
 
 async def cached_admin_ids(chat_id: int, bot) -> set[int]:
     now = time.monotonic()
@@ -1096,7 +1597,7 @@ async def preinstall_gate(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
         return
     if await is_group_installed(chat.id):
-        if user and message and message.text and (message.text.startswith("/") or resolve_text_alias(message.text) is not None):
+        if user and message and message.text and requires_channel_membership(message.text):
             try:
                 member = await context.bot.get_chat_member(chat.id, user.id)
                 admin_sender = member.status in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER) or is_owner(user.id)
@@ -1162,6 +1663,51 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
         reason = "link"
     if not reason and s.get("lock_forward",0) and (msg.forward_origin is not None):
         reason = "forward"
+    flags = get_panel_flags(chat.id)
+    if not reason and flags.get("media_edit_lock", 0) and msg.edit_date and (
+        msg.photo or msg.video or msg.animation or msg.audio or msg.voice or msg.document or msg.video_note
+    ):
+        reason = "media_edit"
+    if not reason and flags.get("delete_poll_edits", 0) and msg.edit_date and msg.poll:
+        reason = "poll_edit"
+    if not reason and flags.get("lock_text", 0) and text and not (msg.text or "").startswith("/"):
+        reason = "text"
+    if not reason and flags.get("lock_photo", 0) and msg.photo:
+        reason = "photo"
+    if not reason and flags.get("lock_video", 0) and msg.video:
+        reason = "video"
+    if not reason and flags.get("lock_animation", 0) and msg.animation:
+        reason = "animation"
+    if not reason and flags.get("lock_contact", 0) and msg.contact:
+        reason = "contact"
+    if not reason and flags.get("lock_audio", 0) and (msg.audio or msg.voice):
+        reason = "audio"
+    if not reason and flags.get("lock_music", 0) and msg.audio and (msg.audio.title or msg.audio.performer):
+        reason = "music"
+    if not reason and flags.get("lock_game", 0) and msg.game:
+        reason = "game"
+    if not reason and flags.get("lock_sticker", 0) and msg.sticker:
+        reason = "sticker"
+    if not reason and flags.get("lock_document", 0) and msg.document:
+        reason = "document"
+    if not reason and flags.get("lock_inline", 0) and msg.via_bot:
+        reason = "inline"
+    if not reason and flags.get("lock_selfie", 0) and msg.video_note:
+        reason = "selfie"
+    if not reason and flags.get("lock_location", 0) and (msg.location or msg.venue):
+        reason = "location"
+    if not reason and text and flags.get("lock_persian", 0) and re.search(r"[\u0600-\u06FF]", text):
+        reason = "persian"
+    if not reason and text and flags.get("lock_english", 0) and re.search(r"[A-Za-z]", text):
+        reason = "english"
+    if not reason and text and flags.get("lock_profanity", 0) and contains_persian_profanity(text):
+        reason = "profanity"
+    if not reason and text and flags.get("lock_username", 0) and re.search(r"(?<!\w)@[A-Za-z0-9_]{5,}", text):
+        reason = "username"
+    if not reason and text and flags.get("lock_hashtag", 0) and re.search(r"(?<!\w)#[\w]+", text):
+        reason = "hashtag"
+    if not reason and text and flags.get("lock_emoji", 0) and re.search(r"[\U0001F300-\U0001FAFF]", text):
+        reason = "emoji"
     if not reason and s.get("anti_spam",1):
         lowered = text.casefold()
         if any(p.search(lowered) for p in SPAM_PATTERNS):
@@ -1183,17 +1729,19 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
                 try: await msg.reply_text(row["response"])
                 except TelegramError: pass
         return
+    action_mode = flags.get("action_" + reason, 0) if reason in ("link", "forward") else 0
     try:
         await msg.delete()
         with db() as c:
             c.execute("UPDATE activity SET deleted=deleted+1 WHERE chat_id=?", (chat.id,)); c.commit()
     except (Forbidden, BadRequest) as e:
         LOG.warning("Could not delete suspected %s message in %s: %s", reason, chat.id, e)
-        return
+        if action_mode == 0:
+            return
     except TelegramError as e:
         LOG.warning("Delete failed: %s", e)
-        return
-    # Flood mute is optional and short; do not ban automatically.
+        if action_mode == 0:
+            return
     if reason == "flood":
         try:
             until = datetime.now(timezone.utc)+timedelta(minutes=FLOOD_MUTE_MINUTES)
@@ -1201,6 +1749,18 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
                 permissions=ChatPermissions(can_send_messages=False),until_date=until)
         except TelegramError:
             pass
+    elif reason in ("link", "forward") and action_mode == 1:
+        try:
+            until = datetime.now(timezone.utc) + timedelta(minutes=5)
+            await context.bot.restrict_chat_member(chat.id, user.id,
+                permissions=ChatPermissions(can_send_messages=False), until_date=until)
+        except TelegramError as exc:
+            LOG.warning("Could not mute user for %s in %s: %s", reason, chat.id, exc)
+    elif reason in ("link", "forward") and action_mode == 2:
+        try:
+            await context.bot.ban_chat_member(chat.id, user.id)
+        except TelegramError as exc:
+            LOG.warning("Could not ban user for %s in %s: %s", reason, chat.id, exc)
 
 async def welcome_new_members(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     chat, msg = update.effective_chat, update.effective_message

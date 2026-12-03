@@ -20,6 +20,10 @@ logging.basicConfig(
 )
 logger = logging.getLogger("PULSE")
 
+# Avoid emitting Telegram API request URLs, which may contain the bot token.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
+
 
 async def start_voice_account(application: Application) -> None:
     """Start the optional PULSE ACCOUNT without taking down the bot on failure."""
@@ -41,7 +45,12 @@ async def stop_voice_account(application: Application) -> None:
 
 
 async def post_init(application: Application) -> None:
-    await register_group_commands(application)
+    # Telegram command-menu registration is helpful but must not prevent the
+    # bot from starting when that optional API call is temporarily unavailable.
+    try:
+        await register_group_commands(application)
+    except Exception:
+        logger.exception("Could not register Telegram commands; continuing startup")
     await start_voice_account(application)
 
 
@@ -70,6 +79,9 @@ def main() -> None:
     logger.info("PULSE starting with group management, games, and optional voice")
     try:
         application.run_polling(allowed_updates=Update.ALL_TYPES)
+    except Exception:
+        logger.exception("PULSE polling stopped because of an unhandled startup/runtime error")
+        raise
     finally:
         health_server.shutdown()
         health_server.server_close()
