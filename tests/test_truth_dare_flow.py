@@ -112,6 +112,7 @@ class TruthDareSetupFlowTests(unittest.IsolatedAsyncioTestCase):
             effective_user=self.player,
             effective_message=message,
         )
+        truth_dare.GAMES.pop(-100123, None)
         with patch("pulse.games.truth_dare.edit_panel", new_callable=AsyncMock) as edit:
             await truth_dare.truthdare_command(update, self.context)
             self.assertEqual(truth_dare.GAMES[-100123]["panel_id"], 555)
