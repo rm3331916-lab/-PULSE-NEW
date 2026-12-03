@@ -1064,10 +1064,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             return
         key = data.split(":", 1)[1]
         allowed_flags = {
-            "auto_lock", "auto_cleanup", "strict_primary", "strict_secondary",
-            "global_lock", "media_edit_lock", "clear_rank_on_leave", "delete_on_kick",
-            "send_as_title", "poll_status", "delete_poll_edits", "return_invite",
-            "delete_bot_messages", "speaker_auto_chat", "speaker_auto_mode", "speaker_reactive",
+            "media_edit_lock", "delete_on_kick", "delete_poll_edits",
             "lock_text", "lock_photo", "lock_animation", "lock_contact", "lock_video",
             "lock_audio", "lock_music", "lock_game", "lock_sticker", "lock_document",
             "lock_location", "lock_username", "lock_hashtag", "lock_emoji", "lock_inline",
@@ -1331,7 +1328,7 @@ async def ban_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     try:
         await context.bot.ban_chat_member(
             update.effective_chat.id, target.id,
-            revoke_messages=bool(settings(update.effective_chat.id).get("delete_on_kick", 0)),
+            revoke_messages=bool(get_panel_flags(update.effective_chat.id).get("delete_on_kick", 0)),
         )
         await update.effective_message.reply_text(f"کاربر {target_mention(target)} مسدود شد.",parse_mode="HTML")
     except TelegramError:
