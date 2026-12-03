@@ -31,7 +31,7 @@ class GroupManagementTests(unittest.TestCase):
 
     def test_direct_bot_calls_are_recognized_without_matching_normal_sentences(self):
         from pulse.group_management import is_bot_call
-        for phrase in ("ربات", "ربات؟", "هی ربات", "سلام ربات", "ربات جان"):
+        for phrase in ("ربات", "ربات؟", "هی ربات", "سلام ربات", "ربات جان", "  ربات   جان  "):
             self.assertTrue(is_bot_call(phrase), phrase)
         for phrase in ("ربات امروز خیلی خوب بود", "چرا اینقدر ربات ربات میکنی", "سلام"):
             self.assertFalse(is_bot_call(phrase), phrase)
