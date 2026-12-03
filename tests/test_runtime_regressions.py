@@ -105,9 +105,6 @@ class PrivateTruthDareRegressionTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(game_state["private_delivery_failed"])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class PanelLayoutRegressionTests(unittest.IsolatedAsyncioTestCase):
     async def _callbacks_for(self, section):
@@ -141,3 +138,6 @@ class PanelLayoutRegressionTests(unittest.IsolatedAsyncioTestCase):
             "stats:home", "do:add_stats", "do:single_list", "do:add_exempt",
             "do:blocked_join", "do:filters", "panel:lists:1", "panel:home",
         }.issubset(callbacks))
+
+if __name__ == "__main__":
+    unittest.main()
