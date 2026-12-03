@@ -289,6 +289,7 @@ async def show_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                     target = None
     if not target:
         target = actor
+    current_member = None
     try:
         current_member = await context.bot.get_chat_member(chat.id, target.id)
         target = current_member.user
@@ -324,8 +325,8 @@ async def show_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         ChatMemberStatus.LEFT: "خارج‌شده",
         ChatMemberStatus.BANNED: "مسدودشده",
     }
-    role = status_map.get(current_member.status, "نامشخص")
-    custom_title = getattr(current_member, "custom_title", None) or "---"
+    role = status_map.get(current_member.status, "نامشخص") if current_member else "نامشخص"
+    custom_title = (getattr(current_member, "custom_title", None) or "---") if current_member else "---"
 
     name = html.escape(target.full_name or "کاربر")
     body = (
