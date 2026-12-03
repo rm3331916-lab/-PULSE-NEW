@@ -525,8 +525,7 @@ async def revoke_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     await update.effective_message.reply_text(f"اشتراک ویژه گروه {gid} لغو شد.")
 
 SPAM_PATTERNS = (
-    re.compile(r"(?:t\.me/|telegram\.me/|https?://)", re.I),
-    re.compile(r"(?:crypto|casino|betting|giveaway|airdrop)", re.I),
+    re.compile(r"(?:crypto|casino|betting|giveaway|airdrop|double your money|free prize)", re.I),
 )
 
 async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
