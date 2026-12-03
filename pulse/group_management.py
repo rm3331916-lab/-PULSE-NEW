@@ -433,6 +433,31 @@ async def group_stats_text(path: str, chat_id: int, period: str) -> str:
     return "\n".join(lines) if len(lines)>1 else "هنوز آمار ثبت نشده است."
 
 
+async def admin_stats_text(path: str, chat_id: int, bot) -> str:
+    try:
+        admins = await bot.get_chat_administrators(chat_id)
+        ids = [m.user.id for m in admins]
+    except TelegramError:
+        return "فهرست مدیران دریافت نشد."
+    if not ids:
+        return "مدیری در گروه ثبت نشده است."
+    placeholders = ",".join("?" for _ in ids)
+    with connect(path) as c:
+        rows = c.execute(
+            f"""SELECT u.user_id,u.full_name,u.username,COALESCE(SUM(d.messages),0) n
+                FROM bot2_known_users u LEFT JOIN bot2_user_daily d
+                ON d.chat_id=u.chat_id AND d.user_id=u.user_id
+                WHERE u.chat_id=? AND u.user_id IN ({placeholders})
+                GROUP BY u.user_id ORDER BY n DESC LIMIT 20""",
+            [chat_id, *ids],
+        ).fetchall()
+    lines=["𓆩 آمار مدیران گروه 𓆪"]
+    for i,r in enumerate(rows,1):
+        label="@"+r["username"] if r["username"] else r["full_name"]
+        lines.append(f'{i}. <a href="tg://user?id={r["user_id"]}">{html.escape(label)}</a> — {r["n"]} پیام')
+    return "\n".join(lines) if len(lines)>1 else "هنوز آمار مدیران ثبت نشده است."
+
+
 async def group_panel_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not await require_permission(update, context, "manage"):
         return
@@ -883,7 +908,7 @@ async def management_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         return
     elif data[1]=="stats" and len(data)>2:
         period=data[2]
-        body=await group_stats_text(path,chat.id,period)
+        body=await admin_stats_text(path,chat.id,context.bot) if period=="admins" else await group_stats_text(path,chat.id,period)
         await q.answer()
         await q.edit_message_text(body,parse_mode="HTML",reply_markup=keyboard([
             [button("امروز","gm:stats:today"),button("دیروز","gm:stats:yesterday")],
