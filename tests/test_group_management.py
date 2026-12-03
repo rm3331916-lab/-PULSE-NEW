@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+import sqlite3
 from pathlib import Path
 
 from pulse.group_management import (
@@ -71,6 +72,13 @@ class GroupManagementTests(unittest.TestCase):
             self.assertFalse(is_group_installed(path, -100321))
             install_group(path, -100321, "گروه آزمایشی", 42)
             self.assertTrue(is_group_installed(path, -100321))
+            with sqlite3.connect(path) as db:
+                subscription = db.execute(
+                    "SELECT plan, expires_at FROM subscriptions WHERE chat_id=?",
+                    (-100321,),
+                ).fetchone()
+            self.assertEqual(subscription[0], "trial")
+            self.assertTrue(subscription[1])
 
     def test_unknown_control_is_ignored(self):
         with tempfile.TemporaryDirectory() as directory:

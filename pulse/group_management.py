@@ -110,6 +110,10 @@ def init_management_db(path: str) -> None:
           chat_id INTEGER PRIMARY KEY, title TEXT NOT NULL DEFAULT '',
           installed_by INTEGER NOT NULL, installed_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS subscriptions(
+          chat_id INTEGER PRIMARY KEY, plan TEXT NOT NULL DEFAULT 'trial',
+          expires_at TEXT, updated_by INTEGER, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
         """)
         c.commit()
 
@@ -123,6 +127,10 @@ def install_group(path: str, chat_id: int, title: str, owner_id: int) -> None:
             "INSERT INTO bot2_installed_groups(chat_id,title,installed_by,installed_at) VALUES(?,?,?,?) "
             "ON CONFLICT(chat_id) DO UPDATE SET title=excluded.title,installed_by=excluded.installed_by,installed_at=excluded.installed_at",
             (chat_id, title or "", owner_id, now_utc().isoformat()),
+        )
+        c.execute(
+            "INSERT OR IGNORE INTO subscriptions(chat_id,plan,expires_at) VALUES(?,?,?)",
+            (chat_id, "trial", (now_utc() + timedelta(days=7)).isoformat()),
         )
         c.commit()
 
@@ -489,7 +497,8 @@ async def send_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, page: s
         with connect(path) as c:
             row=c.execute("SELECT plan,expires_at FROM subscriptions WHERE chat_id=?",(gid,)).fetchone()
         expiry=row["expires_at"] if row else "نامشخص"
-        text=f"𓆩 اشتراک گروه 𓆪\nطرح فعلی: {row['plan'] if row else 'trial'}\nپایان: {expiry}\n\nمدت موردنظر را انتخاب کنید تا درخواست برای پشتیبانی ارسال شود."
+        install_state = "فعال" if is_group_installed(path, gid) else "نصب نشده"
+        text=f"𓆩 اشتراک گروه 𓆪\nوضعیت نصب: {install_state}\nطرح فعلی: {row['plan'] if row else 'trial'}\nپایان: {expiry}\n\nدرخواست تمدید برای مالک ارسال می‌شود؛ پرداخت خودکار در این نسخه فعال نیست."
         markup=keyboard([[button("۳ ماهه","gm:plan:3"),button("۶ ماهه","gm:plan:6")],
                          [button("یک‌ساله","gm:plan:12")],
                          [button("بازگشت","gm:settings")],close_row()])
