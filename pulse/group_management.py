@@ -54,6 +54,8 @@ def init_management_db(path: str) -> None:
           betrayal_window INTEGER NOT NULL DEFAULT 2,
           betrayal_action TEXT NOT NULL DEFAULT 'demote',
           betrayal_warn_limit INTEGER NOT NULL DEFAULT 3,
+          member_warn_limit INTEGER NOT NULL DEFAULT 3,
+          member_warn_action TEXT NOT NULL DEFAULT 'silence',
           mute_max_minutes INTEGER NOT NULL DEFAULT 400
         );
         CREATE TABLE IF NOT EXISTS bot2_ban_events(
@@ -215,9 +217,27 @@ async def send_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, page: s
         markup = keyboard([
             [button("حالت لینک", "gm:linkmode"), button("حالت فوروارد", "gm:forwardmode")],
             [button("حالت پیام رکیک", "gm:profanitymode"), button("حالت ایموجی", "gm:emojimode")],
+            [button("تنظیم اخطار اعضا", "gm:warnsettings")],
             [button("اشتراک", "gm:subscription")],
             [button("بازگشت", "gm:home")], close_row(),
         ])
+    elif page == "warnsettings":
+        text = (f"𓆩 تنظیم اخطار اعضا 𓆪\nتعداد اخطار مجاز: {s.get('member_warn_limit',3)}\n"
+                f"پس از تکمیل اخطارها: {'سکوت' if s.get('member_warn_action','silence')=='silence' else 'بن'}")
+        markup = keyboard([
+            [button("تعداد اخطار", "gm:warnlimit")],
+            [button("برخورد نهایی", "gm:warnaction")],
+            [button("بازگشت", "gm:settings")], close_row(),
+        ])
+    elif page == "warnlimit":
+        text = "𓆩 تعداد اخطار مجاز اعضا 𓆪"
+        markup = keyboard([[button(str(n),f"gm:setwarn:limit:{n}") for n in (1,2,3,4,5,6)],
+                           [button("بازگشت","gm:warnsettings")],close_row()])
+    elif page == "warnaction":
+        text = "𓆩 برخورد پس از تکمیل اخطار 𓆪"
+        markup = keyboard([[button("سکوت", "gm:setwarn:action:silence")],
+                           [button("بن", "gm:setwarn:action:ban")],
+                           [button("بازگشت","gm:warnsettings")],close_row()])
     elif page == "management":
         text = "𓆩 مدیریت گروه 𓆪\nمدیریت اعضا، پاکسازی پیام‌ها، لینک دعوت و آمار گروه."
         markup = keyboard([
@@ -464,6 +484,38 @@ def message_kind(msg) -> str:
     return "text"
 
 
+async def add_member_warning(path: str, chat_id: int, user_id: int) -> int:
+    with connect(path) as c:
+        c.execute("""INSERT INTO bot2_member_warnings(chat_id,user_id,count) VALUES(?,?,1)
+          ON CONFLICT(chat_id,user_id) DO UPDATE SET count=count+1""",(chat_id,user_id))
+        count=c.execute("SELECT count FROM bot2_member_warnings WHERE chat_id=? AND user_id=?",
+                        (chat_id,user_id)).fetchone()["count"]
+        c.commit()
+    return int(count)
+
+
+async def enforce_member_warning(path: str, context: ContextTypes.DEFAULT_TYPE,
+                                 chat_id: int, user_id: int, count: int) -> None:
+    s=group_controls(path,chat_id)
+    if count < int(s["member_warn_limit"]):
+        return
+    try:
+        if s["member_warn_action"]=="ban":
+            await context.bot.ban_chat_member(chat_id,user_id)
+            result="مسدود شد"
+        else:
+            await context.bot.restrict_chat_member(chat_id,user_id,
+                permissions=ChatPermissions(can_send_messages=False),
+                until_date=now_utc()+timedelta(minutes=10))
+            result="به مدت ۱۰ دقیقه سکوت شد"
+        with connect(path) as c:
+            c.execute("DELETE FROM bot2_member_warnings WHERE chat_id=? AND user_id=?",(chat_id,user_id))
+            c.commit()
+        await context.bot.send_message(chat_id,f"حد اخطار تکمیل شد؛ کاربر {user_id} {result}.")
+    except TelegramError:
+        pass
+
+
 async def apply_mode(path: str, context: ContextTypes.DEFAULT_TYPE, msg, mode: str, reason: str) -> None:
     try:
         await msg.delete()
@@ -477,18 +529,16 @@ async def apply_mode(path: str, context: ContextTypes.DEFAULT_TYPE, msg, mode: s
         except TelegramError:
             pass
     elif mode == "warn":
-        with connect(path) as c:
-            c.execute("""INSERT INTO bot2_member_warnings(chat_id,user_id,count) VALUES(?,?,1)
-              ON CONFLICT(chat_id,user_id) DO UPDATE SET count=count+1""",(msg.chat.id,msg.from_user.id))
-            n=c.execute("SELECT count FROM bot2_member_warnings WHERE chat_id=? AND user_id=?",
-                        (msg.chat.id,msg.from_user.id)).fetchone()["count"]
-            c.commit()
+        n=await add_member_warning(path,msg.chat.id,msg.from_user.id)
         await msg.chat.send_message(f"کاربر گرامی، پیام شما به دلیل {reason} حذف شد. اخطار: {n}")
+        await enforce_member_warning(path,context,msg.chat.id,msg.from_user.id,n)
 
 
 async def moderation_and_text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     msg,chat,user=update.effective_message,update.effective_chat,update.effective_user
     if not msg or not chat or not user or chat.type not in (ChatType.GROUP,ChatType.SUPERGROUP):
+        return
+    if msg.text and msg.text.startswith("/"):
         return
     path=context.application.bot_data["bot2_management_db"]
     kind=message_kind(msg)
@@ -522,6 +572,16 @@ async def moderation_and_text_handler(update: Update, context: ContextTypes.DEFA
         if raw=="آیدی":
             target=msg.reply_to_message.from_user if msg.reply_to_message else user
             await msg.reply_text(await user_stats_text(path,chat.id,target.id,target.full_name,target.username),parse_mode="HTML")
+            return
+        if raw.startswith("اخطار") and msg.reply_to_message and msg.reply_to_message.from_user:
+            if await permitted(context,path,chat.id,user.id,"moderate"):
+                target=msg.reply_to_message.from_user
+                if target.is_bot or target.id==OWNER_ID:
+                    await msg.reply_text("این کاربر قابل اخطار نیست.")
+                else:
+                    count=await add_member_warning(path,chat.id,target.id)
+                    await msg.reply_text(f"برای {target.full_name} اخطار ثبت شد: {count}")
+                    await enforce_member_warning(path,context,chat.id,target.id,count)
             return
         if raw=="حذف" and msg.reply_to_message:
             if await permitted(context,path,chat.id,user.id,"cleanup"):
@@ -785,6 +845,18 @@ async def management_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             c.execute("UPDATE bot2_permissions SET enabled=1-enabled WHERE chat_id=? AND user_id=? AND permission=?",(chat.id,target_id,perm))
             c.commit()
         page="permuser:"+str(target_id)
+    elif data[1]=="setwarn" and len(data)>=4:
+        key,val=data[2],data[3]
+        if key=="limit" and val.isdigit() and 1<=int(val)<=20:
+            set_control(path,chat.id,"member_warn_limit",int(val)); page="warnsettings"
+        elif key=="action" and val in ("silence","ban"):
+            set_control(path,chat.id,"member_warn_action",val); page="warnsettings"
+        else:
+            return
+    elif data[1]=="warnsettings":
+        page="warnsettings"
+    elif data[1] in ("warnlimit","warnaction"):
+        page=data[1]
     elif data[1]=="setmode":
         return
     elif data[1]=="purge" and len(data)>2:
@@ -826,7 +898,7 @@ async def management_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                     await context.bot.send_message(chat.id,invite.invite_link)
             else:
                 await context.bot.send_message(q.from_user.id, f"لینک گروه: {invite.invite_link}")
-                await q.answer("لینک به گفت‌وگوی خصوصی شما ارسال شد.")
+            await q.answer("لینک ساخته شد.")
             await q.edit_message_text("لینک ساخته شد. اگر پیام خصوصی ربات را شروع نکرده باشید، ارسال خصوصی ممکن نیست.",
                                       reply_markup=keyboard([[button("بازگشت","gm:invite")],close_row()]))
         except TelegramError:
@@ -884,7 +956,7 @@ def register_management_handlers(app: Application, db_path: str) -> None:
     # This group runs before the older fallback handlers in bot2_app.py.
     app.add_handler(CommandHandler("panel",group_panel_command),group=-1)
     app.add_handler(CommandHandler("mute",group_mute_command),group=-1)
-    app.add_handler(MessageHandler(filters.ChatType.GROUPS & filters.TEXT & ~filters.COMMAND,
+    app.add_handler(MessageHandler(filters.ChatType.GROUPS & filters.ALL & ~filters.StatusUpdate.ALL,
                                    moderation_and_text_handler),group=-3)
     app.add_handler(ChatMemberHandler(handle_chat_member,ChatMemberHandler.CHAT_MEMBER),group=-1)
     app.add_handler(CallbackQueryHandler(management_callback,pattern=r"^gm:"),group=-1)
