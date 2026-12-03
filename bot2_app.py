@@ -708,6 +708,7 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
     if not chat: return
     gid = chat.id
     s = settings(gid) if chat.type in (ChatType.GROUP, ChatType.SUPERGROUP) else {}
+    flags = get_panel_flags(gid) if chat.type in (ChatType.GROUP, ChatType.SUPERGROUP) else {}
     owner = bool(update.effective_user and is_owner(update.effective_user.id))
     if section == "home":
         text = panel_header("پنل مدیریت PULSE", update, "بخش موردنظر را انتخاب کن.")
@@ -792,6 +793,8 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
             [panel_flag_button("خوشامدگویی", "welcome", {**flags, "welcome": s.get("welcome", 1)}),
              panel_flag_button("ضداسپم", "anti_spam", {**flags, "anti_spam": s.get("anti_spam", 1)})],
             [panel_flag_button("ضدسیل", "anti_flood", {**flags, "anti_flood": s.get("anti_flood", 1)})],
+            [InlineKeyboardButton(fancy_button_label("صفحات تنظیمات ۲ و ۳"), callback_data="panel:settings:2")],
+            [InlineKeyboardButton(fancy_button_label("صفحه تنظیمات ۳"), callback_data="panel:settings:3")],
             [InlineKeyboardButton(fancy_button_label("قفل‌ها و رسانه‌ها"), callback_data="panel:locks:1")],
             [InlineKeyboardButton(fancy_button_label("قفل‌های گروه"), callback_data="panel:grouplocks:1")],
         ]
@@ -956,7 +959,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         await q.edit_message_text(help_page_text(page, q.from_user), reply_markup=help_keyboard(page), parse_mode="HTML", disable_web_page_preview=True)
         return
     chat = q.message.chat if q.message else None
-    if data.startswith(("panel:", "toggle:", "stats:", "do:")) and chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
+    if data.startswith(("panel:", "toggle:", "flag:", "unsupported:", "stats:", "do:")) and chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
         if not await is_group_installed(chat.id):
             await q.answer("ابتدا سازنده باید دستور نصب را اجرا و اشتراک را فعال کند.", show_alert=True)
             return
@@ -1020,6 +1023,40 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         await q.answer()
         fake = Update(update.update_id, callback_query=q)
         await show_panel(fake, context, return_to)
+        return
+    if data.startswith("flag:"):
+        if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+            await q.answer("این تنظیم فقط داخل گروه قابل تغییر است.", show_alert=True)
+            return
+        key = data.split(":", 1)[1]
+        allowed_flags = {
+            "auto_lock", "auto_cleanup", "strict_primary", "strict_secondary",
+            "global_lock", "media_edit_lock", "clear_rank_on_leave", "delete_on_kick",
+            "send_as_title", "poll_status", "delete_poll_edits", "return_invite",
+            "delete_bot_messages", "speaker_auto_chat", "speaker_auto_mode", "speaker_reactive",
+            "lock_text", "lock_photo", "lock_animation", "lock_contact", "lock_video",
+            "lock_audio", "lock_music", "lock_game", "lock_sticker", "lock_document",
+            "lock_poll", "lock_video_note", "lock_voice", "lock_location",
+            "lock_username", "lock_hashtag", "lock_emoji", "lock_inline",
+        }
+        if key in ("welcome", "anti_spam", "anti_flood", "lock_links", "lock_forward"):
+            current = settings(chat.id).get(key, 0)
+            set_setting(chat.id, key, 0 if current else 1)
+        elif key in allowed_flags:
+            current = get_panel_flags(chat.id).get(key, 0)
+            set_panel_flag(chat.id, key, 0 if current else 1)
+        else:
+            await q.answer("این گزینه شناخته‌شده نیست.", show_alert=True)
+            return
+        await q.answer("وضعیت ذخیره شد.")
+        target = "speaker" if key.startswith("speaker_") else (
+            "locks:1" if key.startswith("lock_") else "settings:1"
+        )
+        fake = Update(update.update_id, callback_query=q)
+        await show_panel(fake, context, target)
+        return
+    if data == "unsupported:grouplock":
+        await q.answer("این قفل هنوز موتور اجرایی ندارد و فعال نشده است.", show_alert=True)
         return
     if data.startswith("do:"):
         action = data.split(":",1)[1]
@@ -1451,6 +1488,41 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
         reason = "link"
     if not reason and s.get("lock_forward",0) and (msg.forward_origin is not None):
         reason = "forward"
+    flags = get_panel_flags(chat.id)
+    if not reason and flags.get("lock_text", 0) and msg.text and not msg.text.startswith("/"):
+        reason = "text"
+    if not reason and flags.get("lock_photo", 0) and msg.photo:
+        reason = "photo"
+    if not reason and flags.get("lock_video", 0) and msg.video:
+        reason = "video"
+    if not reason and flags.get("lock_animation", 0) and msg.animation:
+        reason = "animation"
+    if not reason and flags.get("lock_contact", 0) and msg.contact:
+        reason = "contact"
+    if not reason and flags.get("lock_audio", 0) and (msg.audio or msg.voice):
+        reason = "audio"
+    if not reason and flags.get("lock_music", 0) and msg.audio and (msg.audio.title or msg.audio.performer):
+        reason = "music"
+    if not reason and flags.get("lock_game", 0) and msg.game:
+        reason = "game"
+    if not reason and flags.get("lock_sticker", 0) and msg.sticker:
+        reason = "sticker"
+    if not reason and flags.get("lock_document", 0) and msg.document:
+        reason = "document"
+    if not reason and flags.get("lock_poll", 0) and msg.poll:
+        reason = "poll"
+    if not reason and flags.get("lock_video_note", 0) and msg.video_note:
+        reason = "video_note"
+    if not reason and flags.get("lock_voice", 0) and msg.voice:
+        reason = "voice"
+    if not reason and flags.get("lock_location", 0) and (msg.location or msg.venue):
+        reason = "location"
+    if not reason and text and flags.get("lock_username", 0) and re.search(r"(?<!\\w)@[A-Za-z0-9_]{5,}", text):
+        reason = "username"
+    if not reason and text and flags.get("lock_hashtag", 0) and re.search(r"(?<!\\w)#[\\w]+", text):
+        reason = "hashtag"
+    if not reason and text and flags.get("lock_emoji", 0) and re.search(r"[\\U0001F300-\\U0001FAFF]", text):
+        reason = "emoji"
     if not reason and s.get("anti_spam",1):
         lowered = text.casefold()
         if any(p.search(lowered) for p in SPAM_PATTERNS):
