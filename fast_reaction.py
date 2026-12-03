@@ -398,7 +398,7 @@ def register_fast_reaction_handlers(application: Application):
 
     application.add_handler(
         MessageHandler(
-            filters.TEXT & ~filters.COMMAND,
+            filters.Regex(r"^\s*سرعت عمل\s*$"),
             fast_text_entry,
         )
     )

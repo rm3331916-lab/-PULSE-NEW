@@ -314,7 +314,7 @@ def resolve_round(game, move1, move2):
 def register_rps_handlers(application):
     application.add_handler(CommandHandler("rps", rps_command))
     application.add_handler(
-        MessageHandler(filters.TEXT & ~filters.COMMAND, rps_text)
+        MessageHandler(filters.Regex(r"^\s*(سنگ کاغذ قیچی|سنگ کاغذ)\s*$"), rps_text)
     )
     application.add_handler(
         CallbackQueryHandler(rps_callback, pattern=r"^rps:")

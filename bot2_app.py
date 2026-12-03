@@ -189,10 +189,9 @@ async def show_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 async def panel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     chat = update.effective_chat
+    # Group /panel is handled by the scoped management panel handler.
     if chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
-        ensure_group(chat.id, chat.title or "")
-        if not await require_admin(update, context):
-            return
+        return
     await update.effective_message.reply_text(
         "PULSE | پنل کنترل\nبخش موردنظر را انتخاب کنید:",
         reply_markup=main_keyboard(bool(update.effective_user and is_owner(update.effective_user.id))),
@@ -715,7 +714,7 @@ def build_application(token: str) -> Application:
         ("start",start),("help",help_command),("ping",ping),("id",show_id),
         ("panel",panel),("settings",settings_command),("security",security_command),
         ("admins",admins_command),("permissions",permissions_command),("owner",owner_command),
-        ("support",support_command),("warn",warn_command),("mute",mute_command),
+        ("support",support_command),("warn",warn_command),
         ("unmute",unmute_command),("ban",ban_command),("unban",unban_command),
         ("kick",kick_command),("welcome",welcome_command),("filter",filter_command),
         ("filters",filters_command),("unfilter",unfilter_command),("lock",lock_command),("report",report_command),("subscription",subscription_command),
