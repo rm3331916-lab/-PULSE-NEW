@@ -188,7 +188,7 @@ class ChannelMembershipGateTests(unittest.IsolatedAsyncioTestCase):
             get_chat_member=AsyncMock(return_value=SimpleNamespace(status=bot2_app.ChatMemberStatus.ADMINISTRATOR))
         )
         context = SimpleNamespace(bot=bot_api)
-        with patch("bot2_app.is_group_installed", new_callable=AsyncMock, return_value=True), \\
+        with patch("bot2_app.is_group_installed", new_callable=AsyncMock, return_value=True), \
              patch("bot2_app.is_channel_member", new_callable=AsyncMock, return_value=True) as channel_check:
             await bot2_app.preinstall_gate(update, context)
         return channel_check
