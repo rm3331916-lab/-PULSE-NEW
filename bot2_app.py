@@ -248,15 +248,20 @@ def panel_footer(rows: list[list[InlineKeyboardButton]], back: str | None = "pan
     rows.append(nav)
     return InlineKeyboardMarkup(rows)
 def main_keyboard(owner: bool = False) -> InlineKeyboardMarkup:
+    # Main menu rebuilt around the requested Persian sections.
     rows = [
-        [InlineKeyboardButton(fancy_button_label("مدیریت گروه"), callback_data="panel:group"), InlineKeyboardButton(fancy_button_label("تنظیمات"), callback_data="panel:settings")],
-        [InlineKeyboardButton(fancy_button_label("امنیت و ضداسپم"), callback_data="panel:security"), InlineKeyboardButton(fancy_button_label("مدیران و دسترسی‌ها"), callback_data="panel:admins")],
-        [InlineKeyboardButton(fancy_button_label("اعضا و فیلترها"), callback_data="panel:members"), InlineKeyboardButton(fancy_button_label("گزارش و آمار"), callback_data="panel:stats")],
-        [InlineKeyboardButton(fancy_button_label("اشتراک"), callback_data="panel:subscription"), InlineKeyboardButton(fancy_button_label("پشتیبانی"), callback_data="panel:support")],
+        [InlineKeyboardButton(fancy_button_label("لیست ها"), callback_data="panel:lists:1"),
+         InlineKeyboardButton(fancy_button_label("DIGIANTI"), callback_data="panel:digianti")],
+        [InlineKeyboardButton(fancy_button_label("تنظیمات"), callback_data="panel:settings"),
+         InlineKeyboardButton(fancy_button_label("راهنما"), callback_data="panel:help")],
+        [InlineKeyboardButton(fancy_button_label("پشتیبانی"), callback_data="panel:support"),
+         InlineKeyboardButton(fancy_button_label("سخنگو و فان"), callback_data="panel:speaker")],
+        [InlineKeyboardButton(fancy_button_label("تایید و بستن"), callback_data="panel:close")],
     ]
     if owner:
         rows.insert(0, [InlineKeyboardButton(fancy_button_label("پنل مالک ربات"), callback_data="panel:owner")])
-    return panel_footer(rows, back=None)
+    return InlineKeyboardMarkup(rows)
+
 def toggle(v: int) -> str:
     """Show enabled settings with a filled star and disabled settings with an empty star."""
     return "★" if v else "☆"
@@ -666,6 +671,37 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
     if section == "home":
         text = panel_header("پنل مدیریت PULSE", update, "بخش موردنظر را انتخاب کن.")
         markup = main_keyboard(owner)
+    elif section.startswith("lists"):
+        page = 2 if section.endswith("2") else 1
+        if page == 1:
+            labels = ["مدیران", "لیست اخطار", "فیلتر کلمات", "آمار چت", "دسترسی ربات"]
+            callbacks = ["do:admins", "do:warnings", "do:filters", "panel:stats", "do:permissions"]
+        else:
+            labels = ["اشتراک لینک", "اطلاعات تکمیلی", "آمار چت", "فیلتر کلمات"]
+            callbacks = ["do:invite", "do:group_info", "panel:stats", "do:filters"]
+        rows = [[InlineKeyboardButton(fancy_button_label(label), callback_data=callback)]
+                for label, callback in zip(labels, callbacks)]
+        rows.append([InlineKeyboardButton(fancy_button_label("صفحه قبل" if page == 2 else "صفحه بعد"),
+                                          callback_data=f"panel:lists:{1 if page == 2 else 2}")])
+        text = panel_header("لیست ها | صفحه " + str(page), update)
+        markup = panel_footer(rows)
+    elif section == "digianti":
+        text = panel_header("DIGIANTI", update,
+            "این بخش هنوز به قابلیت مشخصی متصل نشده است؛ برای جلوگیری از نمایش عملکرد غیرواقعی، فعلاً فقط وضعیت را نشان می‌دهد.")
+        markup = panel_footer([])
+    elif section == "speaker":
+        s = settings(gid) if chat.type in (ChatType.GROUP, ChatType.SUPERGROUP) else {}
+        nickname = s.get("bot_nickname") or "ثبت نشده"
+        hint = (f"لقب ربات: {nickname}\nچت خودکار: غیر فعال\nحالت خودکار: متغییر\n"
+                "کلمات خودکار: از ربات\nزمان خودکار: 3 دقیقه\nچت واکنشی: غیر فعال\n"
+                "کلمات واکنشی: از ربات\nزمان واکنشی: 20 ثانیه\n\n"
+                "پخش صوتی PULSE ACCOUNT تا زمان اتصال موفق حساب صوتی و ویس‌چت فعال نیست.")
+        text = panel_header("سخنگو و فان", update, hint)
+        markup = panel_footer([])
+    elif section == "help":
+        text = panel_header("راهنما", update,
+            "متن نهایی راهنما هنوز طبق درخواست مالک تنظیم نشده است. راهنمای فعلی از دستور /help در دسترس است.")
+        markup = panel_footer([[InlineKeyboardButton(fancy_button_label("بازکردن راهنمای فعلی"), callback_data="help:0")]])
     elif section == "group":
         text = panel_header("مدیریت گروه", update)
         markup = panel_footer([[InlineKeyboardButton(fancy_button_label("تنظیمات گروه"), callback_data="panel:settings"), InlineKeyboardButton(fancy_button_label("امنیت و ضداسپم"), callback_data="panel:security")], [InlineKeyboardButton(fancy_button_label("مدیران و دسترسی‌ها"), callback_data="panel:admins"), InlineKeyboardButton(fancy_button_label("اعضا و فیلترها"), callback_data="panel:members")], [InlineKeyboardButton(fancy_button_label("گزارش و آمار"), callback_data="panel:stats")]])
@@ -824,6 +860,41 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 admins = await context.bot.get_chat_administrators(chat.id)
                 body = "مدیران گروه:\n" + "\n".join(
                     f"• {m.user.full_name} — {m.user.id}" for m in admins[:30])
+            else:
+                body = "این گزینه را داخل گروه اجرا کنید."
+        elif action == "warnings":
+            if chat:
+                with db() as c:
+                    rows = c.execute(
+                        "SELECT w.user_id,w.count,s.full_name,s.username FROM warnings w "
+                        "LEFT JOIN seen_members s ON s.chat_id=w.chat_id AND s.user_id=w.user_id "
+                        "WHERE w.chat_id=? AND w.count>0 ORDER BY w.count DESC LIMIT 40",
+                        (chat.id,),
+                    ).fetchall()
+                body = "لیست اخطار\n" + ("\n".join(
+                    f"• {r['full_name'] or r['username'] or r['user_id']} — {r['count']} اخطار"
+                    for r in rows) or "اخطاری ثبت نشده است.")
+            else:
+                body = "این گزینه را داخل گروه اجرا کنید."
+        elif action == "invite":
+            if chat:
+                try:
+                    group = await context.bot.get_chat(chat.id)
+                    invite_link = getattr(group, "invite_link", None) or await context.bot.export_chat_invite_link(chat.id)
+                    body = "لینک دعوت گروه:\n" + invite_link
+                except TelegramError:
+                    body = "ساخت لینک دعوت ممکن نشد؛ دسترسی مدیریت لینک‌ها را بررسی کن."
+            else:
+                body = "این گزینه را داخل گروه اجرا کنید."
+        elif action == "group_info":
+            if chat:
+                try:
+                    group = await context.bot.get_chat(chat.id)
+                    count = await context.bot.get_chat_member_count(chat.id)
+                    body = (f"نام گروه: {group.title or '---'}\nشناسه گروه: {chat.id}\n"
+                            f"نوع گروه: {chat.type}\nتعداد اعضا: {count}")
+                except TelegramError:
+                    body = "دریافت اطلاعات گروه ممکن نشد."
             else:
                 body = "این گزینه را داخل گروه اجرا کنید."
         elif action == "permissions":
