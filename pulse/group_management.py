@@ -32,6 +32,13 @@ BAD_WORDS = tuple(x.strip().casefold() for x in os.getenv("BOT2_BAD_WORDS", "").
 LINK_RE = re.compile(r"(?:https?://|t\.me/|telegram\.me/|www\.)", re.I)
 
 
+def normalize_group_shortcut(text: str) -> str:
+    """Normalize Persian/Arabic keyboard variants, half-spaces and trailing punctuation."""
+    value = (text or "").strip().translate(str.maketrans({"ي": "ی", "ك": "ک"}))
+    value = re.sub(r"\s+", " ", value.replace("\u200c", " ")).strip()
+    return re.sub(r"[؟?!،,.…]+$", "", value).strip()
+
+
 def contains_profanity(text: str) -> bool:
     normalize = str.maketrans({"ي": "ی", "ك": "ک"})
     value = re.sub(r"\s+", " ", (text or "").casefold().translate(normalize).replace("\u200c", " "))
@@ -250,6 +257,9 @@ async def is_admin(context: ContextTypes.DEFAULT_TYPE, chat_id: int, user_id: in
 
 async def permitted(context: ContextTypes.DEFAULT_TYPE, path: str, chat_id: int,
                     user_id: int, permission: str) -> bool:
+    # The configured bot owner may open/manage the bot's group panel globally.
+    if OWNER_ID > 0 and user_id == OWNER_ID:
+        return True
     if await is_chat_owner(context, chat_id, user_id):
         return True
     if not await is_admin(context, chat_id, user_id):
@@ -740,10 +750,7 @@ async def moderation_and_text_handler(update: Update, context: ContextTypes.DEFA
     if msg.text and msg.text.startswith("/"):
         return
     path=context.application.bot_data["bot2_management_db"]
-    raw=(msg.text or "").strip()
-    # Normalize Arabic/Persian keyboard variants and whitespace once for every shortcut.
-    raw = raw.translate(str.maketrans({"ي":"ی", "ك":"ک"}))
-    raw = re.sub(r"\s+", " ", raw.replace("\u200c", " ")).strip()
+    raw = normalize_group_shortcut(msg.text or "")
     if raw == "نصب":
         if user.id != OWNER_ID:
             await msg.reply_text("نصب ربات در گروه فقط توسط مالک ربات انجام می‌شود.")
@@ -1291,6 +1298,12 @@ def register_management_handlers(app: Application, db_path: str) -> None:
     # This group runs before the older fallback handlers in bot2_app.py.
     app.add_handler(CommandHandler("panel",group_panel_command),group=-1)
     app.add_handler(CommandHandler("mute",group_mute_command),group=-1)
+    # Dedicated Persian panel shortcut runs before the catch-all group message handler.
+    # Same handler group ensures a panel message is processed only once.
+    panel_text = filters.ChatType.GROUPS & filters.TEXT & filters.Regex(
+        re.compile(r"^\s*پنل(?:\s+مدیریت)?[؟?!،,.…]*\s*$")
+    )
+    app.add_handler(MessageHandler(panel_text, group_panel_text_command), group=-3)
     app.add_handler(MessageHandler(filters.ChatType.GROUPS & filters.ALL & ~filters.StatusUpdate.ALL,
                                    moderation_and_text_handler),group=-3)
     app.add_handler(ChatMemberHandler(handle_chat_member,ChatMemberHandler.CHAT_MEMBER),group=-1)
