@@ -165,6 +165,7 @@ async def _ask(chat_id: int, game, context):
     label = "💬 حقیقت" if kind == "truth" else "🔥 جرأت"
     body = f"{label}\n\nبازیکن: {player_label(player)}\n\n❓ {html.escape(question)}"
     if game["delivery"] == "private":
+        game["private_delivery_failed"] = False
         try:
             await context.bot.send_message(chat_id=player.id, text=body, parse_mode="HTML")
             body = (
@@ -174,7 +175,12 @@ async def _ask(chat_id: int, game, context):
             )
         except (Forbidden, BadRequest):
             log.warning("Private delivery unavailable for user_id=%s", player.id)
-            body = "⚠️ ارسال خصوصی ممکن نشد؛ سؤال در همین گروه نمایش داده می‌شود.\n\n" + body
+            game["private_delivery_failed"] = True
+            body = (
+              f"⚠️ ارسال خصوصی برای {player_label(player)} ممکن نشد.\n"
+              "برای حفظ حریم خصوصی، سؤال در گروه نمایش داده نمی‌شود.\n"
+              "بازیکن می‌تواند «رد سؤال» را بزند یا مدیر نوبت را رد کند."
+            )
     await edit_panel(context.bot, chat_id, game["panel_id"], body, _question_keyboard())
     # Public questions may be spoken by PULSE ACCOUNT; private questions are never voiced in the group.
     if game["delivery"] == "group":
@@ -340,7 +346,9 @@ async def truthdare_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
         await _ask(chat_id, game, context); return
 
     if action in ("done","skip"):
-        if not game.get("current_question"):
+        if not game.get("current_question") and not (
+            action == "skip" and game.get("private_delivery_failed")
+        ):
             await query.answer("هنوز سؤالی انتخاب نشده.", show_alert=True); return
         await query.answer("ثبت شد." if action == "done" else "رد شد.")
         await _advance(chat_id, game, context); return
