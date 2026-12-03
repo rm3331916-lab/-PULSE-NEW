@@ -427,9 +427,8 @@ async def render_stats(chat_id: int, actor, context: ContextTypes.DEFAULT_TYPE,
         else:
             for i,r in enumerate(rows, page*10+1):
                 name = html.escape(r["full_name"] or r["username"] or str(r["user_id"]))
-                username = f" (@{html.escape(r['username'])})" if r["username"] else ""
                 medal = stats_rank_medal(i)
-                body += f'\n{medal} <a href="tg://user?id={r["user_id"]}">{name}</a>{username} — <b>{r["messages"]}</b> پیام'
+                body += f'\n{medal} <a href="tg://user?id={r["user_id"]}">{name}</a> — <b>{r["messages"]}</b> پیام'
     return body, stats_keyboard(view,page), title
 
 
