@@ -32,6 +32,16 @@ BAD_WORDS = tuple(x.strip().casefold() for x in os.getenv("BOT2_BAD_WORDS", "").
 LINK_RE = re.compile(r"(?:https?://|t\.me/|telegram\.me/|www\.)", re.I)
 
 
+def contains_profanity(text: str) -> bool:
+    normalize = str.maketrans({"ي": "ی", "ك": "ک"})
+    value = re.sub(r"\s+", " ", (text or "").casefold().translate(normalize).replace("\u200c", " "))
+    for item in BAD_WORDS:
+        term = re.sub(r"\s+", " ", item.casefold().translate(normalize).replace("\u200c", " ")).strip()
+        if term and re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", value):
+            return True
+    return False
+
+
 def connect(path: str) -> sqlite3.Connection:
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -47,7 +57,7 @@ def init_management_db(path: str) -> None:
           chat_id INTEGER PRIMARY KEY,
           link_mode TEXT NOT NULL DEFAULT 'off',
           forward_mode TEXT NOT NULL DEFAULT 'off',
-          profanity_mode TEXT NOT NULL DEFAULT 'off',
+          profanity_mode TEXT NOT NULL DEFAULT 'warn',
           emoji_mode TEXT NOT NULL DEFAULT 'off',
           betrayal_enabled INTEGER NOT NULL DEFAULT 0,
           betrayal_count INTEGER NOT NULL DEFAULT 3,
@@ -476,7 +486,7 @@ async def send_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, page: s
     if opener:
         display_name = html.escape(opener.full_name or "مدیر")
         header = f'<a href="tg://user?id={opener.id}">{display_name}</a>'
-        text = f"{header}\\n\\n{text}"
+        text = f"{header}\n\n{text}"
     if edit and update.callback_query:
         await update.callback_query.edit_message_text(text, reply_markup=markup, parse_mode="HTML")
     elif update.effective_message:
@@ -823,7 +833,7 @@ async def moderation_and_text_handler(update: Update, context: ContextTypes.DEFA
         mode,reason=s["link_mode"],"ارسال لینک غیرمجاز"
     elif s["forward_mode"]!="off" and msg.forward_origin is not None:
         mode,reason=s["forward_mode"],"فوروارد غیرمجاز"
-    elif s["profanity_mode"]!="off" and BAD_WORDS and any(w in text.casefold() for w in BAD_WORDS):
+    elif s["profanity_mode"]!="off" and BAD_WORDS and contains_profanity(text):
         mode,reason=s["profanity_mode"],"استفاده از پیام رکیک"
     elif s["emoji_mode"]!="off" and kind=="emoji":
         mode,reason=s["emoji_mode"],"ارسال ایموجی تکراری"

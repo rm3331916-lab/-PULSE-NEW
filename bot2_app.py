@@ -1,4 +1,4 @@
-"""PULSE - independent group management application."""
+"""PULSE BOT 2 - independent group management application."""
 from __future__ import annotations
 
 import asyncio
@@ -24,7 +24,7 @@ from telegram.ext import (
     MessageHandler, filters,
 )
 
-OWNER_ID = int(os.getenv("OWNER_ID") or os.getenv("BOT2_OWNER_ID") or "0")
+OWNER_ID = int(os.getenv("BOT2_OWNER_ID", "7361198009"))
 DB_PATH = Path(os.getenv("BOT2_DB_PATH", "data/pulse_bot2.sqlite3"))
 LOG = logging.getLogger("PULSE_BOT_2")
 FLOOD_WINDOW = 8.0
@@ -152,12 +152,9 @@ def toggle(v: int) -> str:
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = update.effective_user
-    payload_handler = context.application.bot_data.get("mafia_start_payload_handler")
-    if payload_handler and await payload_handler(update, context):
-        return
     if update.effective_chat and update.effective_chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
         ensure_group(update.effective_chat.id, update.effective_chat.title or "")
-        await update.effective_message.reply_text("PULSE فعال است. برای مدیریت از /panel استفاده کنید.")
+        await update.effective_message.reply_text("PULSE BOT 2 فعال است. برای مدیریت از /panel استفاده کنید.")
         return
     owner = bool(user and is_owner(user.id))
     await update.effective_message.reply_text(
@@ -169,7 +166,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.effective_message.reply_text(
-        "راهنمای PULSE\n"
+        "راهنمای PULSE BOT 2\n"
         "/panel — پنل مدیریت\n/settings — تنظیمات گروه\n/security — امنیت گروه\n"
         "/admins — فهرست مدیران\n/permissions — راهنمای دسترسی‌ها\n"
         "/warn — اخطار به عضو (با ریپلای)\n/mute — سکوت عضو (با ریپلای)\n"
@@ -180,7 +177,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     )
 
 async def ping(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await update.effective_message.reply_text("PULSE: اتصال برقرار است.")
+    await update.effective_message.reply_text("PULSE BOT 2: اتصال برقرار است.")
 
 async def show_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.effective_message.reply_text(
@@ -326,10 +323,8 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     q = update.callback_query
     if not q:
         return
-    data = q.data or ""
-    if not data.startswith(("panel:", "toggle:", "do:")):
-        return
     await q.answer()
+    data = q.data or ""
     chat = q.message.chat if q.message else None
     if data.startswith("panel:"):
         section = data.split(":",1)[1]
@@ -690,25 +685,7 @@ def build_application(token: str) -> Application:
     app = Application.builder().token(token).post_init(post_init).build()
     from pulse.group_management import register_management_handlers
     register_management_handlers(app, str(DB_PATH))
-    # Register game modules on this same Application; never start a second polling loop.
-    from games.guess_number import register_guess_number_handlers
-    from games.tic_tac_toe import register_tictactoe_handlers
-    from games.mafia import register_mafia_handlers, handle_mafia_start_payload
-    from pulse_cat_mouse import register_cat_mouse_handlers
-    from pulse.games.truth_dare import register_handlers as register_truth_dare_handlers
-    from fast_reaction import register_fast_reaction_handlers
-    from rock_paper_scissors import register_rps_handlers
-
-    app.bot_data["mafia_start_payload_handler"] = handle_mafia_start_payload
-    register_guess_number_handlers(app)
-    register_tictactoe_handlers(app)
-    register_mafia_handlers(app)
-    register_cat_mouse_handlers(app)
-    register_truth_dare_handlers(app)
-    register_fast_reaction_handlers(app)
-    register_rps_handlers(app)
-
-    # Moderation runs before regular commands; messages pass unless a configured rule matches.
+    # Moderation is registered in an earlier handler group so it runs before ordinary commands.
     app.add_handler(MessageHandler(filters.ALL & ~filters.StatusUpdate.ALL, moderation_handler), group=-2)
     app.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, welcome_new_members), group=-1)
     handlers = [
@@ -723,19 +700,16 @@ def build_application(token: str) -> Application:
     ]
     for name, callback in handlers:
         app.add_handler(CommandHandler(name,callback))
-    # Legacy panel callbacks run last so they cannot swallow game callbacks.
-    app.add_handler(CallbackQueryHandler(callback_handler), group=10)
+    app.add_handler(CallbackQueryHandler(callback_handler))
     return app
 
 def main() -> None:
-    token = os.getenv("BOT_TOKEN", "").strip()
+    token = os.getenv("BOT2_TOKEN") or os.getenv("BOT_TOKEN")
     if not token:
-        raise RuntimeError("BOT_TOKEN is required for the single PULSE bot.")
-    if OWNER_ID <= 0:
-        raise RuntimeError("Set OWNER_ID (or BOT2_OWNER_ID) to the real Telegram owner ID before starting.")
+        raise RuntimeError("BOT2_TOKEN is missing. Add the second bot token in Railway Variables.")
     init_db()
     application = build_application(token)
-    LOG.info("PULSE starting; owner=%s; database=%s", OWNER_ID, DB_PATH)
+    LOG.info("PULSE BOT 2 starting; owner=%s; database=%s", OWNER_ID, DB_PATH)
     application.run_polling(allowed_updates=Update.ALL_TYPES)
 
 if __name__ == "__main__":
