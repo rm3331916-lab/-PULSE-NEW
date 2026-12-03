@@ -50,7 +50,7 @@ def init_management_db(path: str) -> None:
           profanity_mode TEXT NOT NULL DEFAULT 'off',
           emoji_mode TEXT NOT NULL DEFAULT 'off',
           betrayal_enabled INTEGER NOT NULL DEFAULT 0,
-          betrayal_count INTEGER NOT NULL DEFAULT 2,
+          betrayal_count INTEGER NOT NULL DEFAULT 3,
           betrayal_window INTEGER NOT NULL DEFAULT 2,
           betrayal_action TEXT NOT NULL DEFAULT 'demote',
           betrayal_warn_limit INTEGER NOT NULL DEFAULT 3,
@@ -112,7 +112,7 @@ def set_control(path: str, chat_id: int, key: str, value) -> None:
     allowed = {
         "link_mode", "forward_mode", "profanity_mode", "emoji_mode",
         "betrayal_enabled", "betrayal_count", "betrayal_window",
-        "betrayal_action", "betrayal_warn_limit", "mute_max_minutes",
+        "betrayal_action", "betrayal_warn_limit", "member_warn_limit", "member_warn_action", "mute_max_minutes",
     }
     if key not in allowed:
         return
@@ -497,7 +497,7 @@ def is_emoji_only(text: str) -> bool:
         n = ord(ch)
         return (n >= 0x1F000 or 0x2600 <= n <= 0x27BF or
                 n in (0x200D, 0xFE0F) or 0x1F3FB <= n <= 0x1F3FF)
-    return len(chars) >= 3 and sum(emoji_char(ch) for ch in chars) / len(chars) >= 0.7
+    return len(chars) >= 2 and sum(emoji_char(ch) for ch in chars) / len(chars) >= 0.7
 
 
 def message_kind(msg) -> str:
@@ -808,7 +808,6 @@ async def handle_chat_member(update: Update, context: ContextTypes.DEFAULT_TYPE)
                 can_manage_video_chats=False,can_restrict_members=False,can_promote_members=False,
                 can_change_info=False,can_invite_users=False,can_pin_messages=False,
                 can_manage_topics=False,can_post_messages=False,can_edit_messages=False,
-                can_manage_direct_messages=False,
             )
             result="از مدیریت عزل شد"
         log_action(path,chat_id,OWNER_ID,"anti_treason_"+action,actor.id)
@@ -837,7 +836,7 @@ async def management_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         permission = "manage"
     elif data[1].startswith("purge"):
         permission = "cleanup"
-    elif data[1] in ("invite",):
+    elif data[1] in ("invite", "invitewhere"):
         permission = "links"
     elif data[1] in ("stats",):
         permission = "stats"
@@ -928,10 +927,11 @@ async def management_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             invite=await context.bot.create_chat_invite_link(chat.id,**kwargs)
             if mode=="photo":
                 chat_obj=await context.bot.get_chat(chat.id)
+                target_chat=chat.id if destination=="group" else q.from_user.id
                 if chat_obj.photo:
-                    await context.bot.send_photo(chat.id,chat_obj.photo.small_file_id,caption=invite.invite_link)
+                    await context.bot.send_photo(target_chat,chat_obj.photo.small_file_id,caption=invite.invite_link)
                 else:
-                    await context.bot.send_message(chat.id,invite.invite_link)
+                    await context.bot.send_message(target_chat,invite.invite_link)
             elif destination=="group":
                 await context.bot.send_message(chat.id,f"لینک گروه: {invite.invite_link}")
             else:
