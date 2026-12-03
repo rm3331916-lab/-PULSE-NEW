@@ -108,6 +108,7 @@ class PrivateTruthDareRegressionTests(unittest.IsolatedAsyncioTestCase):
 
 class PanelLayoutRegressionTests(unittest.IsolatedAsyncioTestCase):
     async def _callbacks_for(self, section):
+        bot2_app.init_db()
         update = SimpleNamespace(
             effective_chat=SimpleNamespace(id=123, type=bot2_app.ChatType.PRIVATE),
             effective_user=SimpleNamespace(id=101, full_name="Tester"),
