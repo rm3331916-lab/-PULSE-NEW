@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from pulse.group_management import init_management_db, group_controls, set_control
+from pulse.group_management import init_management_db, group_controls, set_control, parse_mute_duration
 
 
 class GroupManagementTests(unittest.TestCase):
@@ -21,6 +21,13 @@ class GroupManagementTests(unittest.TestCase):
             self.assertEqual(updated["betrayal_count"], 6)
             self.assertEqual(updated["betrayal_window"], 5)
             self.assertEqual(updated["betrayal_action"], "warn")
+
+    def test_mute_duration_accepts_persian_numbers_and_hours(self):
+        self.assertEqual(parse_mute_duration(["سکوت", "دو", "دقیقه"]), 2)
+        self.assertEqual(parse_mute_duration(["سکوت", "۲", "دقیقه"]), 2)
+        self.assertEqual(parse_mute_duration(["سکوت", "دو", "ساعت"]), 120)
+        self.assertEqual(parse_mute_duration(["سکوت", "چهارصد", "دقیقه"]), 400)
+        self.assertEqual(parse_mute_duration(["سکوت", "هفت", "ساعت"]), 420)
 
     def test_unknown_control_is_ignored(self):
         with tempfile.TemporaryDirectory() as directory:
