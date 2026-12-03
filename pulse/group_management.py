@@ -1219,7 +1219,7 @@ def register_management_handlers(app: Application, db_path: str) -> None:
     # This group runs before the older fallback handlers in bot2_app.py.
     app.add_handler(CommandHandler("panel",group_panel_command),group=-1)
     app.add_handler(MessageHandler(
-        filters.ChatType.GROUPS & filters.Regex(re.compile(r"^\\s*پنل\\s*$")),
+        filters.ChatType.GROUPS & filters.Regex(re.compile(r"^\s*پنل\s*$")),
         group_panel_text_command
     ), group=-1)
     app.add_handler(CommandHandler("mute",group_mute_command),group=-1)
