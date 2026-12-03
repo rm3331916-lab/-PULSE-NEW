@@ -60,6 +60,20 @@ PERSIAN_COMMAND_ALIASES = {
     "آمار": "report", "آمار گروه": "report",
 }
 
+# Only group-management commands require channel membership. Game, voice, help,
+# and basic information commands remain usable without joining the channel.
+CHANNEL_GATED_COMMANDS = frozenset(set(PERSIAN_COMMAND_ALIASES.values()) - {"start", "help", "ping", "id"})
+
+def requires_channel_membership(text: str) -> bool:
+    """Whether a group message invokes a channel-gated management command."""
+    value = text.strip()
+    if value.startswith("/"):
+        command = value.split(maxsplit=1)[0][1:].split("@", 1)[0].casefold()
+        return command in CHANNEL_GATED_COMMANDS
+    resolved = resolve_text_alias(value)
+    return bool(resolved and resolved[0] in CHANNEL_GATED_COMMANDS)
+
+
 def fancy_button_label(text: str) -> str:
     """Apply PULSE decorative typography to Telegram inline-button labels."""
     return f"『𓆩 {text} 𓆪』"
@@ -1491,7 +1505,7 @@ async def preinstall_gate(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
         return
     if await is_group_installed(chat.id):
-        if user and message and message.text and (message.text.startswith("/") or resolve_text_alias(message.text) is not None):
+        if user and message and message.text and requires_channel_membership(message.text):
             try:
                 member = await context.bot.get_chat_member(chat.id, user.id)
                 admin_sender = member.status in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER) or is_owner(user.id)
