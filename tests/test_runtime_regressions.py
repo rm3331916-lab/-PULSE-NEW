@@ -234,6 +234,17 @@ class ChannelMembershipGateTests(unittest.IsolatedAsyncioTestCase):
             channel_check = await self._run_gate(command)
             channel_check.assert_not_awaited()
 
+    async def test_ping_does_not_require_channel_membership(self):
+        message = SimpleNamespace(reply_text=AsyncMock())
+        update = SimpleNamespace(
+            effective_chat=SimpleNamespace(id=-100123, type=bot2_app.ChatType.SUPERGROUP),
+            effective_message=message,
+        )
+        with patch("bot2_app.is_group_installed", new_callable=AsyncMock, return_value=True), \
+             patch("bot2_app.is_group_admin", new_callable=AsyncMock, return_value=True):
+            await bot2_app.ping(update, SimpleNamespace())
+        message.reply_text.assert_awaited_once_with("PULSE BOT 2: اتصال برقرار است.")
+
     async def test_management_commands_require_channel_membership(self):
         for command in ("/warn 123", "/panel", "اخطار 123", "پنل"):
             channel_check = await self._run_gate(command)
