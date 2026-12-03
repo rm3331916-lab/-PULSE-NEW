@@ -1,0 +1,109 @@
+"""Regression tests for startup and subscription/private-delivery fixes."""
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+from telegram import User
+from telegram.error import Forbidden
+
+import bot
+import bot2_app
+from pulse.games import truth_dare
+
+
+class StartupRegressionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_optional_command_menu_failure_does_not_abort_post_init(self):
+        app = SimpleNamespace()
+        with patch("bot.register_group_commands", new_callable=AsyncMock,
+                   side_effect=RuntimeError("temporary API failure")) as register:
+            with patch("bot.start_voice_account", new_callable=AsyncMock) as voice:
+                await bot.post_init(app)
+        register.assert_awaited_once_with(app)
+        voice.assert_awaited_once_with(app)
+
+
+class SubscriptionRegressionTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.old_db_path = bot2_app.DB_PATH
+        bot2_app.DB_PATH = Path(self.temp.name) / "pulse.sqlite3"
+        bot2_app.init_db()
+
+    def tearDown(self):
+        bot2_app.DB_PATH = self.old_db_path
+        self.temp.cleanup()
+
+    async def test_owner_granted_subscription_activates_group(self):
+        expiry = (datetime.now(timezone.utc) + timedelta(days=2)).isoformat()
+        with bot2_app.db() as conn:
+            conn.execute(
+                "INSERT INTO subscriptions(chat_id,plan,expires_at) VALUES(?,?,?)",
+                (-100123, "premium", expiry),
+            )
+            conn.commit()
+        self.assertTrue(await bot2_app.is_group_installed(-100123))
+
+    async def test_expired_subscription_is_inactive(self):
+        expiry = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+        with bot2_app.db() as conn:
+            conn.execute(
+                "INSERT INTO subscriptions(chat_id,plan,expires_at) VALUES(?,?,?)",
+                (-100123, "premium", expiry),
+            )
+            conn.commit()
+        self.assertFalse(await bot2_app.is_group_installed(-100123))
+
+    async def test_revoke_removes_installation_and_disables_group(self):
+        expiry = (datetime.now(timezone.utc) + timedelta(days=2)).isoformat()
+        with bot2_app.db() as conn:
+            conn.execute(
+                "INSERT INTO subscriptions(chat_id,plan,expires_at) VALUES(?,?,?)",
+                (-100123, "premium", expiry),
+            )
+            conn.execute(
+                "INSERT INTO group_installations(chat_id,plan,installed_at,expires_at,installed_by) "
+                "VALUES(?,?,?,?,?)",
+                (-100123, "premium", datetime.now(timezone.utc).isoformat(), expiry, 42),
+            )
+            conn.commit()
+        update = SimpleNamespace(
+            effective_user=SimpleNamespace(id=bot2_app.OWNER_ID),
+            effective_message=SimpleNamespace(reply_text=AsyncMock()),
+        )
+        context = SimpleNamespace(args=["-100123"])
+        with patch.object(bot2_app, "is_owner", return_value=True):
+            await bot2_app.revoke_command(update, context)
+        self.assertFalse(await bot2_app.is_group_installed(-100123))
+
+
+class PrivateTruthDareRegressionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_failed_private_delivery_never_leaks_question_to_group(self):
+        player = User(id=101, first_name="Tester", is_bot=False)
+        game_state = {
+            "players": [player],
+            "current_user": player.id,
+            "current_type": "truth",
+            "current_question": "PRIVATE-QUESTION-MUST-NOT-LEAK",
+            "delivery": "private",
+            "progress": {player.id: 0},
+            "count": 5,
+            "mode": "ordinary",
+            "panel_id": 555,
+        }
+        bot_api = SimpleNamespace(
+            send_message=AsyncMock(side_effect=Forbidden("private chat is closed"))
+        )
+        context = SimpleNamespace(bot=bot_api)
+        with patch("pulse.games.truth_dare.edit_panel", new_callable=AsyncMock) as edit:
+            await truth_dare._ask(-100123, game_state, context)
+        displayed_text = edit.await_args.args[3]
+        self.assertNotIn("PRIVATE-QUESTION-MUST-NOT-LEAK", displayed_text)
+        self.assertIn("برای حفظ حریم خصوصی", displayed_text)
+        self.assertTrue(game_state["private_delivery_failed"])
+
+
+if __name__ == "__main__":
+    unittest.main()
