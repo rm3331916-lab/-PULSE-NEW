@@ -245,6 +245,36 @@ class ChannelMembershipGateTests(unittest.IsolatedAsyncioTestCase):
             await bot2_app.ping(update, SimpleNamespace())
         message.reply_text.assert_awaited_once_with("PULSE BOT 2: اتصال برقرار است.")
 
+    async def test_ordinary_group_members_do_not_need_channel_membership(self):
+        update = SimpleNamespace(
+            effective_chat=SimpleNamespace(id=-100123, type=bot2_app.ChatType.SUPERGROUP),
+            effective_user=SimpleNamespace(id=77),
+            effective_message=SimpleNamespace(text="/warn 123", reply_text=AsyncMock()),
+        )
+        context = SimpleNamespace(bot=SimpleNamespace(
+            get_chat_member=AsyncMock(return_value=SimpleNamespace(status=bot2_app.ChatMemberStatus.MEMBER))
+        ))
+        with patch("bot2_app.is_group_installed", new_callable=AsyncMock, return_value=True), \
+             patch("bot2_app.is_channel_member", new_callable=AsyncMock, return_value=False) as channel_check:
+            await bot2_app.preinstall_gate(update, context)
+        channel_check.assert_not_awaited()
+
+    async def test_admin_without_channel_membership_is_stopped(self):
+        update = SimpleNamespace(
+            effective_chat=SimpleNamespace(id=-100123, type=bot2_app.ChatType.SUPERGROUP),
+            effective_user=SimpleNamespace(id=77),
+            effective_message=SimpleNamespace(text="/warn 123", reply_text=AsyncMock()),
+        )
+        context = SimpleNamespace(bot=SimpleNamespace(
+            get_chat_member=AsyncMock(return_value=SimpleNamespace(status=bot2_app.ChatMemberStatus.ADMINISTRATOR))
+        ))
+        with patch("bot2_app.is_group_installed", new_callable=AsyncMock, return_value=True), \
+             patch("bot2_app.is_channel_member", new_callable=AsyncMock, return_value=False), \
+             patch("bot2_app.channel_join_prompt", new_callable=AsyncMock) as prompt:
+            with self.assertRaises(bot2_app.ApplicationHandlerStop):
+                await bot2_app.preinstall_gate(update, context)
+        prompt.assert_awaited_once_with(update.effective_message)
+
     async def test_management_commands_require_channel_membership(self):
         for command in ("/warn 123", "/panel", "اخطار 123", "پنل"):
             channel_check = await self._run_gate(command)
