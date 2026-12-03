@@ -117,6 +117,12 @@ def init_db() -> None:
             chat_id INTEGER NOT NULL, keyword TEXT NOT NULL, response TEXT NOT NULL,
             PRIMARY KEY(chat_id,keyword)
         );
+        CREATE TABLE IF NOT EXISTS panel_flags(
+            chat_id INTEGER NOT NULL, flag_key TEXT NOT NULL,
+            enabled INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY(chat_id,flag_key)
+        );
         CREATE TABLE IF NOT EXISTS subscriptions(
             chat_id INTEGER PRIMARY KEY, plan TEXT NOT NULL DEFAULT 'uninstalled',
             expires_at TEXT, updated_by INTEGER, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -182,6 +188,29 @@ def set_setting(chat_id: int, key: str, value: int) -> None:
 
 def is_owner(user_id: int) -> bool:
     return user_id == OWNER_ID
+
+def get_panel_flags(chat_id: int) -> dict:
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT flag_key,enabled FROM panel_flags WHERE chat_id=?", (chat_id,)
+        ).fetchall()
+    return {row["flag_key"]: int(row["enabled"]) for row in rows}
+
+def set_panel_flag(chat_id: int, key: str, enabled: int) -> None:
+    ensure_group(chat_id)
+    with db() as conn:
+        conn.execute(
+            "INSERT INTO panel_flags(chat_id,flag_key,enabled) VALUES(?,?,?) "
+            "ON CONFLICT(chat_id,flag_key) DO UPDATE SET enabled=excluded.enabled,updated_at=CURRENT_TIMESTAMP",
+            (chat_id, key, int(bool(enabled))),
+        )
+        conn.commit()
+
+def panel_flag_button(label: str, key: str, flags: dict) -> InlineKeyboardButton:
+    return InlineKeyboardButton(
+        fancy_button_label(f"『𓆩{toggle(flags.get(key, 0))}{label}𓆪』"),
+        callback_data=f"flag:{key}",
+    )
 
 async def is_group_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
     chat, user = update.effective_chat, update.effective_user
@@ -721,13 +750,28 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
             "این بخش هنوز به قابلیت مشخصی متصل نشده است؛ برای جلوگیری از نمایش عملکرد غیرواقعی، فعلاً فقط وضعیت را نشان می‌دهد.")
         markup = panel_footer([])
     elif section == "speaker":
-        s = settings(gid) if chat.type in (ChatType.GROUP, ChatType.SUPERGROUP) else {}
+        flags = get_panel_flags(gid) if chat.type in (ChatType.GROUP, ChatType.SUPERGROUP) else {}
         nickname = s.get("bot_nickname") or "ثبت نشده"
-        hint = (f"لقب ربات: {nickname}\nچت خودکار: غیر فعال\nحالت خودکار: متغییر\n"
-                "کلمات خودکار: از ربات\nزمان خودکار: 3 دقیقه\nچت واکنشی: غیر فعال\n"
+        hint = (f"لقب ربات: {nickname}\n"
+                f"چت خودکار: {'فعال' if flags.get('speaker_auto_chat') else 'غیرفعال'}\n"
+                f"حالت خودکار: {'ثابت' if flags.get('speaker_auto_mode') else 'متغیر'}\n"
+                f"کلمات خودکار: از ربات\nزمان خودکار: 3 دقیقه\n"
+                f"چت واکنشی: {'فعال' if flags.get('speaker_reactive') else 'غیرفعال'}\n"
                 "کلمات واکنشی: از ربات\nزمان واکنشی: 20 ثانیه\n\n"
-                "پخش صوتی PULSE ACCOUNT تا زمان اتصال موفق حساب صوتی و ویس‌چت فعال نیست.")
+                "تنظیمات این صفحه ذخیره می‌شوند؛ اجرای چت خودکار و واکنشی تا اتصال موتور پاسخ‌گو فعال نیست. "
+                "پخش صوتی نیز تا اتصال PULSE ACCOUNT و ویس‌چت در دسترس نیست.")
+        rows = [
+            [panel_flag_button("چت خودکار", "speaker_auto_chat", flags)],
+            [panel_flag_button("حالت خودکار ثابت/متغیر", "speaker_auto_mode", flags)],
+            [panel_flag_button("چت واکنشی", "speaker_reactive", flags)],
+            [InlineKeyboardButton(fancy_button_label("راهنمای تنظیم سخنگو"), callback_data="panel:speaker_help")],
+        ]
         text = panel_header("سخنگو و فان", update, hint)
+        markup = panel_footer(rows)
+    elif section == "speaker_help":
+        text = panel_header("راهنمای سخنگو", update,
+            "برای پخش صدا باید حساب PULSE ACCOUNT به ویس‌چت گروه متصل باشد و سرویس صوتی سالم پاسخ دهد. "
+            "در وضعیت فعلی این اتصال تأیید نشده است؛ بنابراین دکمه آزمایشی یا پخش ساختگی ارائه نمی‌شود.")
         markup = panel_footer([])
     elif section == "help":
         text = panel_header("راهنما", update,
@@ -737,11 +781,97 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
         text = panel_header("مدیریت گروه", update)
         markup = panel_footer([[InlineKeyboardButton(fancy_button_label("تنظیمات گروه"), callback_data="panel:settings"), InlineKeyboardButton(fancy_button_label("امنیت و ضداسپم"), callback_data="panel:security")], [InlineKeyboardButton(fancy_button_label("مدیران و دسترسی‌ها"), callback_data="panel:admins"), InlineKeyboardButton(fancy_button_label("اعضا و فیلترها"), callback_data="panel:members")], [InlineKeyboardButton(fancy_button_label("گزارش و آمار"), callback_data="panel:stats")]])
     elif section == "settings":
-        text = panel_header("تنظیمات گروه", update)
-        markup = panel_footer([[InlineKeyboardButton(fancy_button_label(f"{toggle(s.get('welcome',1))}خوشامدگویی:"), callback_data="toggle:welcome:settings"), InlineKeyboardButton(fancy_button_label(f"{toggle(s.get('anti_spam',1))}ضداسپم:"), callback_data="toggle:anti_spam:settings")], [InlineKeyboardButton(fancy_button_label(f"{toggle(s.get('anti_flood',1))}ضدسیل:"), callback_data="toggle:anti_flood:settings"), InlineKeyboardButton(fancy_button_label(f"{toggle(s.get('lock_links',0))}قفل لینک:"), callback_data="toggle:lock_links:settings")], [InlineKeyboardButton(fancy_button_label(f"{toggle(s.get('lock_forward',0))}قفل فوروارد:"), callback_data="toggle:lock_forward:settings")]])
-    elif section == "security":
-        text = panel_header("امنیت و ضداسپم", update)
-        markup = panel_footer([[InlineKeyboardButton(fancy_button_label(f"{toggle(s.get('anti_spam',1))}ضداسپم:"), callback_data="toggle:anti_spam:security"), InlineKeyboardButton(fancy_button_label(f"{toggle(s.get('anti_flood',1))}ضدسیل:"), callback_data="toggle:anti_flood:security")], [InlineKeyboardButton(fancy_button_label(f"{toggle(s.get('lock_links',0))}قفل لینک:"), callback_data="toggle:lock_links:security"), InlineKeyboardButton(fancy_button_label(f"{toggle(s.get('lock_forward',0))}قفل فوروارد:"), callback_data="toggle:lock_forward:security")]])
+        text = panel_header("تنظیمات پیشرفته | صفحه ۱", update,
+            "گزینه‌های مشخص‌شده از تنظیمات ذخیره‌شده گروه خوانده می‌شوند.")
+        rows = [
+            [InlineKeyboardButton(fancy_button_label("صفحه ۱ · قفل سراسری"), callback_data="panel:settings:1")],
+            [panel_flag_button("وضعیت قفل خودکار", "auto_lock", flags)],
+            [panel_flag_button("پاکسازی خودکار", "auto_cleanup", flags)],
+            [panel_flag_button("سخت‌گیری اصلی", "strict_primary", flags),
+             panel_flag_button("سخت‌گیری فرعی", "strict_secondary", flags)],
+            [panel_flag_button("خوشامدگویی", "welcome", {**flags, "welcome": s.get("welcome", 1)}),
+             panel_flag_button("ضداسپم", "anti_spam", {**flags, "anti_spam": s.get("anti_spam", 1)})],
+            [panel_flag_button("ضدسیل", "anti_flood", {**flags, "anti_flood": s.get("anti_flood", 1)})],
+            [InlineKeyboardButton(fancy_button_label("قفل‌ها و رسانه‌ها"), callback_data="panel:locks:1")],
+            [InlineKeyboardButton(fancy_button_label("قفل‌های گروه"), callback_data="panel:grouplocks:1")],
+        ]
+        markup = panel_footer(rows)
+    elif section.startswith("settings:"):
+        page = section.split(":")[-1]
+        flags = get_panel_flags(gid) if chat.type in (ChatType.GROUP, ChatType.SUPERGROUP) else {}
+        known_pages = {
+            "1": [
+                ("قفل سراسری", "global_lock"),
+                ("وضعیت قفل خودکار", "auto_lock"),
+                ("سخت‌گیری اصلی", "strict_primary"),
+                ("سخت‌گیری فرعی", "strict_secondary"),
+            ],
+            "2": [
+                ("قفل ویرایش رسانه", "media_edit_lock"),
+                ("مقام‌ها با خروج پاک بشه", "clear_rank_on_leave"),
+                ("پیام‌ها با اخراج پاک بشه", "delete_on_kick"),
+                ("ارسال با عنوان", "send_as_title"),
+            ],
+            "3": [
+                ("وضعیت نظرسنجی", "poll_status"),
+                ("ویرایش نظرسنجی: حذف شود", "delete_poll_edits"),
+                ("خوشامدگویی گروه", "welcome"),
+                ("دعوت به بازگشت", "return_invite"),
+                ("حذف پیام ربات", "delete_bot_messages"),
+                ("وضعیت هرزنامه", "anti_spam"),
+            ],
+        }
+        entries = known_pages.get(page)
+        if not entries:
+            text = panel_header("تنظیمات پیشرفته", update,
+                "جزئیات صفحات ۴ تا ۷ در مشخصات تأییدشده موجود نیست؛ برای جلوگیری از ساخت گزینه‌های حدسی، این صفحات هنوز ساخته نشده‌اند.")
+            markup = panel_footer([[InlineKeyboardButton(fancy_button_label("صفحه ۱"), callback_data="panel:settings:1")]])
+        else:
+            rows = [[panel_flag_button(label, key, {**flags, **s})] for label, key in entries]
+            nav = []
+            if page != "1": nav.append(InlineKeyboardButton(fancy_button_label("صفحه قبل"), callback_data=f"panel:settings:{int(page)-1}"))
+            if page != "3": nav.append(InlineKeyboardButton(fancy_button_label("صفحه بعد"), callback_data=f"panel:settings:{int(page)+1}"))
+            if nav: rows.append(nav)
+            text = panel_header(f"تنظیمات پیشرفته | صفحه {page}", update,
+                "تغییر وضعیت این گزینه‌ها ذخیره می‌شود؛ مواردی که هنوز به رفتار واقعی متصل نشده‌اند صرفاً وضعیت تنظیم را نگه می‌دارند.")
+            markup = panel_footer(rows)
+    elif section.startswith("locks:"):
+        page = int(section.split(":")[-1]) if section.split(":")[-1].isdigit() else 1
+        flags = get_panel_flags(gid) if chat.type in (ChatType.GROUP, ChatType.SUPERGROUP) else {}
+        pages = {
+            1: [("متن", "lock_text"), ("عکس", "lock_photo"), ("گیف", "lock_animation"), ("مخاطب", "lock_contact")],
+            2: [("فیلم", "lock_video"), ("صدا", "lock_audio"), ("موزیک", "lock_music"), ("بازی", "lock_game")],
+            3: [("استیکر", "lock_sticker"), ("فایل", "lock_document"), ("نظرسنجی", "lock_poll"), ("یادداشت تصویری", "lock_video_note")],
+            4: [("لینک", "lock_links"), ("فوروارد", "lock_forward"), ("ویس", "lock_voice"), ("موقعیت", "lock_location")],
+            5: [("یوزرنیم", "lock_username"), ("هشتگ", "lock_hashtag"), ("ایموجی", "lock_emoji"), ("پیام اینلاین", "lock_inline")],
+        }
+        entries = pages.get(page, pages[1])
+        rows = [[panel_flag_button(label, key, {**flags, **s}) for label, key in entries[i:i+2]]
+                for i in range(0, len(entries), 2)]
+        nav = []
+        if page > 1: nav.append(InlineKeyboardButton(fancy_button_label("صفحه قبل"), callback_data=f"panel:locks:{page-1}"))
+        if page < 5: nav.append(InlineKeyboardButton(fancy_button_label("صفحه بعد"), callback_data=f"panel:locks:{page+1}"))
+        if nav: rows.append(nav)
+        text = panel_header(f"قفل‌ها | صفحه {page}", update,
+            "قفل‌های رسانه‌ای و لینک/فوروارد به کنترل پیام متصل می‌شوند. گزینه‌های متنی خاص مثل زبان، هشتگ و ایموجی نیازمند تکمیل قواعد جداگانه‌اند.")
+        markup = panel_footer(rows)
+    elif section.startswith("grouplocks:"):
+        page = int(section.split(":")[-1]) if section.split(":")[-1].isdigit() else 1
+        groups = {
+            1: ["دستورات", "اکو", "ربات", "خدمات", "دعوت", "ورودی", "استوری", "نظرسنجی", "تبچی", "تکرار"],
+            2: ["چک لیست", "ایمیل", "قالب بندی", "میهمان", "لا يوفوتو"],
+            3: ["پیام کانال", "پیام عنوان", "کامند", "ریپلای", "اسپویلر", "ویرایش"],
+        }
+        labels = groups.get(page, groups[1])
+        rows = [[InlineKeyboardButton(fancy_button_label(label), callback_data="unsupported:grouplock")]
+                for label in labels]
+        nav = []
+        if page > 1: nav.append(InlineKeyboardButton(fancy_button_label("صفحه قبل"), callback_data=f"panel:grouplocks:{page-1}"))
+        if page < 3: nav.append(InlineKeyboardButton(fancy_button_label("صفحه بعد"), callback_data=f"panel:grouplocks:{page+1}"))
+        if nav: rows.append(nav)
+        text = panel_header(f"قفل‌های گروه | صفحه {page}", update,
+            "این موارد هنوز موتور اجرایی و ذخیره‌سازی اختصاصی ندارند؛ با لمس هر مورد، وضعیت عدم پشتیبانی اعلام می‌شود.")
+        markup = panel_footer(rows)
     elif section == "admins":
         text = panel_header("مدیران و دسترسی‌ها", update)
         markup = panel_footer([[InlineKeyboardButton(fancy_button_label("نمایش مدیران"), callback_data="do:admins")], [InlineKeyboardButton(fancy_button_label("راهنمای دسترسی ربات"), callback_data="do:permissions")]])
