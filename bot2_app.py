@@ -780,7 +780,7 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
                 f"کلمات خودکار: از ربات\nزمان خودکار: 3 دقیقه\n"
                 f"چت واکنشی: {'فعال' if flags.get('speaker_reactive') else 'غیرفعال'}\n"
                 "کلمات واکنشی: از ربات\nزمان واکنشی: 20 ثانیه\n\n"
-                "تنظیمات این صفحه ذخیره می‌شوند؛ اجرای چت خودکار و واکنشی تا اتصال موتور پاسخ‌گو فعال نیست. "
+                "چت خودکار و واکنشی تا اتصال موتور پاسخ‌گو غیرفعال‌اند و دکمه‌هایشان فقط وضعیت عدم آمادگی را اعلام می‌کنند. "
                 "پخش صوتی نیز تا اتصال PULSE ACCOUNT و ویس‌چت در دسترس نیست.")
         rows = [
             [panel_flag_button("چت خودکار", "speaker_auto_chat", flags)],
@@ -857,7 +857,7 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
             if page != "3": nav.append(InlineKeyboardButton(fancy_button_label("صفحه بعد"), callback_data=f"panel:settings:{int(page)+1}"))
             if nav: rows.append(nav)
             text = panel_header(f"تنظیمات پیشرفته | صفحه {page}", update,
-                "تغییر وضعیت این گزینه‌ها ذخیره می‌شود؛ مواردی که هنوز به رفتار واقعی متصل نشده‌اند صرفاً وضعیت تنظیم را نگه می‌دارند.")
+                "فقط گزینه‌های متصل به رفتار واقعی ذخیره و اجرا می‌شوند؛ گزینه‌های تکمیل‌نشده هنگام لمس، پیام عدم پشتیبانی نشان می‌دهند.")
             markup = panel_footer(rows)
     elif section.startswith("locks:"):
         page = int(section.split(":")[-1]) if section.split(":")[-1].isdigit() else 1
