@@ -1,11 +1,11 @@
 # PULSE Telegram Bot
 
-PULSE is a Persian-first Telegram group bot. The current build includes a single-message Truth or Dare game panel and an optional personal Telegram account for voice playback.
+PULSE is a single-process, Persian-first Telegram bot. One `bot.py` entry point runs group management, games, and optional personal-account voice playback in the same Telegram application and with one `BOT_TOKEN`.
 
 ## Included
 
 - Python 3.13, python-telegram-bot 22.5
-- `/start`, `/help`, `/id`, `/groupid`, `/owner`
+- `/start`, `/help`, `/id`, `/groupid`, `/owner`, `/panel` and group moderation commands
 - `/truthdare`: one group message is edited through setup, roster, and game turns
 - Player names link to Telegram profiles; public usernames appear beside names when available
 - `/voicetest` and `/voicestop` for administrator-only voice checks
@@ -16,9 +16,9 @@ PULSE is a Persian-first Telegram group bot. The current build includes a single
 
 ## Railway variables
 
-Required: `BOT_TOKEN`
+Required: `BOT_TOKEN` (the only bot token used by this unified application)
 
-Optional: `OWNER_ID`
+Optional: `OWNER_ID` (also used as the group-management owner ID); `BOT2_OWNER_ID` can override the owner ID for group-management commands. `BOT2_TOKEN` is no longer used.
 
 PULSE ACCOUNT voice:
 - `API_ID` — numeric Telegram API ID
@@ -48,7 +48,7 @@ python bot.py
 python -m unittest discover -s tests -v
 ```
 
-Railway start command: `python bot.py`.
+Railway start command: `python bot.py`. `bot2.py` has been removed; `bot2_app.py` is an internal module registered by `bot.py`, not a second bot process.
 
 ## Current limits
 
