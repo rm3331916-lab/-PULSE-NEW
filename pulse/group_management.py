@@ -741,7 +741,16 @@ async def management_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         await q.edit_message_text("『𓆩 ★ پنل مدیریت بسته شد ★ 𓆪』")
         return
     owner_only=data[1] in ("betrayal","betrayaltoggle","betrayalcount","betrayalwindow","betrayalaction","betrayalwarns","setbetrayal","permissions","permuser","permflip")
-    permission="manage" if owner_only else ("cleanup" if data[1].startswith("purge") else "settings")
+    if owner_only:
+        permission = "manage"
+    elif data[1].startswith("purge"):
+        permission = "cleanup"
+    elif data[1] in ("invite",):
+        permission = "links"
+    elif data[1] in ("stats",):
+        permission = "stats"
+    else:
+        permission = "settings"
     if not await permitted(context,path,chat.id,q.from_user.id,permission):
         await q.answer("دسترسی کافی ندارید.",show_alert=True); return
     if data[1]=="setmode" and len(data)>=4:
@@ -750,6 +759,7 @@ async def management_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             return
         set_control(path,chat.id,key,mode)
         page={"link_mode":"linkmode","forward_mode":"forwardmode","profanity_mode":"profanitymode","emoji_mode":"emojimode"}[key]
+        await q.answer()
         await send_panel(Update(update.update_id,callback_query=q),context,page,True); return
     if data[1]=="betrayaltoggle":
         s=group_controls(path,chat.id); set_control(path,chat.id,"betrayal_enabled",0 if s["betrayal_enabled"] else 1); page="betrayal"
@@ -782,17 +792,20 @@ async def management_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             page="purgeconfirm"
         else:
             deleted,failed=await cleanup_messages(path,context,chat.id,data[2])
+            await q.answer()
             await q.edit_message_text(f"پاکسازی انجام شد.\nحذف‌شده: {deleted}\nناموفق: {failed}",
                                       reply_markup=keyboard([[button("بازگشت","gm:cleanup")],close_row()]))
             return
     elif data[1]=="purgeconfirm" and len(data)>2 and data[2]=="yes":
         deleted,failed=await cleanup_messages(path,context,chat.id,"all")
+        await q.answer()
         await q.edit_message_text(f"پاکسازی گسترده انجام شد.\nحذف‌شده: {deleted}\nناموفق: {failed}",
                                   reply_markup=keyboard([[button("بازگشت","gm:cleanup")],close_row()]))
         return
     elif data[1]=="stats" and len(data)>2:
         period=data[2]
         body=await group_stats_text(path,chat.id,period)
+        await q.answer()
         await q.edit_message_text(body,parse_mode="HTML",reply_markup=keyboard([
             [button("امروز","gm:stats:today"),button("دیروز","gm:stats:yesterday")],
             [button("هفتگی","gm:stats:week"),button("کل","gm:stats:all")],
@@ -812,7 +825,7 @@ async def management_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                 else:
                     await context.bot.send_message(chat.id,invite.invite_link)
             else:
-                await q.from_user.send_message(f"لینک گروه: {invite.invite_link}")
+                await context.bot.send_message(q.from_user.id, f"لینک گروه: {invite.invite_link}")
                 await q.answer("لینک به گفت‌وگوی خصوصی شما ارسال شد.")
             await q.edit_message_text("لینک ساخته شد. اگر پیام خصوصی ربات را شروع نکرده باشید، ارسال خصوصی ممکن نیست.",
                                       reply_markup=keyboard([[button("بازگشت","gm:invite")],close_row()]))
