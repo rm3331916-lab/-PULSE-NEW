@@ -217,8 +217,7 @@ async def is_channel_member(user_id: int, bot) -> bool:
 
 async def channel_join_prompt(message) -> None:
     keyboard = InlineKeyboardMarkup([[InlineKeyboardButton("عضویت در کانال PULSE", url=CHANNEL_JOIN_URL)]])
-    await message.reply_text("برای استفاده از دستورات مدیریتی ربات، ابتدا باید عضو کانال رسمی PULSE شوی.", reply_markup=keyboard)async def require_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:    if not await is_group_admin(update, context):
-        return False
+    await message.reply_text("برای استفاده از دستورات مدیریتی ربات، ابتدا باید عضو کانال رسمی PULSE شوی.", reply_markup=keyboard)async def require_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:    if not await is_group_admin(update, context):        return False
     chat, user, message = update.effective_chat, update.effective_user, update.effective_message
     if not chat or not user or not await is_group_installed(chat.id):
         return False
@@ -437,8 +436,7 @@ async def show_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     name = html.escape(target.full_name or "کاربر")    body = (
         f"🔸نام کاربر : <a href=\"tg://user?id={target.id}\">{name}</a>\n"        f"🔸مقام : {html.escape(role)} ✈️\n"
-        f"🔸ایدی عددی : <code>{target.id}</code>\n"        f"🔸لقب کاربر : {html.escape(custom_title)}\n"
-        f"🔹شناسه گروه : <code>{chat.id}</code>\n\n"
+        f"🔸ایدی عددی : <code>{target.id}</code>\n"        f"🔸لقب کاربر : {html.escape(custom_title)}\n"        f"🔹شناسه گروه : <code>{chat.id}</code>\n\n"
         f"─┅━ آمار کاربر ━┅─\n\n"
         f"📄پیام های امروز : {today_row[0]} عدد\n"
         f"✏️پیام های کل : {total_row[0]} عدد\n"
@@ -657,8 +655,7 @@ async def render_stats(chat_id: int, actor, context: ContextTypes.DEFAULT_TYPE,
 
 async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section: str) -> None:    chat = update.effective_chat    if not chat: return
     gid = chat.id
-    s = settings(gid) if chat.type in (ChatType.GROUP, ChatType.SUPERGROUP) else {}
-    owner = bool(update.effective_user and is_owner(update.effective_user.id))
+    s = settings(gid) if chat.type in (ChatType.GROUP, ChatType.SUPERGROUP) else {}    owner = bool(update.effective_user and is_owner(update.effective_user.id))
     if section == "home":
         text = panel_header("پنل مدیریت PULSE", update, "بخش موردنظر را انتخاب کن.")
         markup = main_keyboard(owner)
@@ -684,8 +681,7 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
         nickname = s.get("bot_nickname") or "ثبت نشده"
         text = panel_header("سخنگو و فان", update,
             f"لقب ربات: {nickname}\\nچت خودکار: غیر فعال\\nحالت خودکار: متغییر\\nکلمات خودکار: از ربات\\nزمان خودکار: 3 دقیقه\\nچت واکنشی: غیر فعال\\nکلمات واکنشی: از ربات\\nزمان واکنشی: 20 ثانیه\\n\\nپخش صوتی PULSE ACCOUNT فقط پس از اتصال حساب صوتی و ویس‌چت فعال می‌شود.")
-        markup = panel_footer([[InlineKeyboardButton(fancy_button_label("تنظیم لقب ربات"), callback_data="panel:nickname")],
-                               [InlineKeyboardButton(fancy_button_label("آزمایش اتصال صدا"), callback_data="panel:voice")]])
+        markup = panel_footer([])
     elif section == "help":
         text = panel_header("راهنما", update, "متن نهایی راهنما هنوز طبق درخواست مالک تنظیم نشده است. راهنمای فعلی از دستور /help در دسترس است.")
         markup = panel_footer([[InlineKeyboardButton(fancy_button_label("بازکردن راهنمای فعلی"), callback_data="help:0")]])
@@ -877,8 +873,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                         invite_link = await context.bot.export_chat_invite_link(chat.id)
                     body = "لینک دعوت گروه:\\n" + invite_link
                 except TelegramError:
-                    body = "ساخت لینک دعوت ممکن نشد؛ ربات باید مجوز دعوت یا مدیریت لینک‌ها را داشته باشد."
-            else:
+                    body = "ساخت لینک دعوت ممکن نشد؛ ربات باید مجوز دعوت یا مدیریت لینک‌ها را داشته باشد."            else:
                 body = "این گزینه را داخل گروه اجرا کنید."
         elif action == "group_info":
             if chat:
@@ -1097,8 +1092,7 @@ async def lock_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     set_setting(update.effective_chat.id, keys[target], value)
     await update.effective_message.reply_text(f"قفل {target} {toggle(value)} شد.")
 
-async def unfilter_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not await require_admin(update, context): return
+async def unfilter_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:    if not await require_admin(update, context): return
     if not context.args:
         await update.effective_message.reply_text("فرمت: /unfilter کلمه")
         return
@@ -1317,8 +1311,7 @@ async def post_init(app: Application) -> None:
         BotCommand("ping", "بررسی اتصال"),
         BotCommand("id", "نمایش شناسه‌ها"),
         BotCommand("groupid", "شناسه گروه"),
-        BotCommand("truthdare", "بازی حقیقت و جرأت"),
-        BotCommand("voicetest", "آزمایش صدای PULSE ACCOUNT"),
+        BotCommand("truthdare", "بازی حقیقت و جرأت"),        BotCommand("voicetest", "آزمایش صدای PULSE ACCOUNT"),
         BotCommand("voicestop", "توقف پخش صدا"),
     ]
     await app.bot.set_my_commands(commands, scope=BotCommandScopeDefault())
