@@ -26,7 +26,9 @@ PERMISSION_LABELS = {
     "links": "لینک‌ها", "cleanup": "پاکسازی", "stats": "آمار", "invite": "دعوت",
 }
 MODE_LABELS = {"off": "خاموش", "block": "مسدود", "silence": "سکوت", "warn": "اخطار"}
-BAD_WORDS = tuple(x.strip().casefold() for x in os.getenv("BOT2_BAD_WORDS", "").split(",") if x.strip())
+BAD_WORDS = tuple(x.strip().casefold() for x in os.getenv("BOT2_BAD_WORDS", "").split(",") if x.strip()) or (
+    "بی‌شرف", "بی شرف", "حرومزاده", "جنده", "کثافت", "مادرجنده", "گوه",
+)
 LINK_RE = re.compile(r"(?:https?://|t\.me/|telegram\.me/|www\.)", re.I)
 
 
@@ -435,6 +437,17 @@ async def record_user_message(path: str, msg, kind: str) -> None:
         c.commit()
 
 
+def is_emoji_only(text: str) -> bool:
+    chars = [ch for ch in text if not ch.isspace()]
+    if not chars:
+        return False
+    def emoji_char(ch: str) -> bool:
+        n = ord(ch)
+        return (n >= 0x1F000 or 0x2600 <= n <= 0x27BF or
+                n in (0x200D, 0xFE0F) or 0x1F3FB <= n <= 0x1F3FF)
+    return len(chars) >= 3 and sum(emoji_char(ch) for ch in chars) / len(chars) >= 0.7
+
+
 def message_kind(msg) -> str:
     if msg.sticker: return "sticker"
     if msg.animation: return "gif"
@@ -447,7 +460,7 @@ def message_kind(msg) -> str:
     if re.search(r"\b\d{7,}\b",text): return "id"
     if re.search(r"\+?\d[\d\s()-]{7,}\d",text): return "phone"
     if text and len(text)>350: return "long"
-    if text and len(text.strip())<=30 and all(ord(ch)>0x1F000 or ch.isspace() for ch in text): return "emoji"
+    if text and len(text.strip())<=100 and is_emoji_only(text): return "emoji"
     return "text"
 
 
@@ -653,8 +666,10 @@ async def handle_chat_member(update: Update, context: ContextTypes.DEFAULT_TYPE)
         if new_status == ChatMemberStatus.MEMBER and old_status in (ChatMemberStatus.LEFT,ChatMemberStatus.BANNED):
             path=context.application.bot_data["bot2_management_db"]
             with connect(path) as c:
-                c.execute("UPDATE bot2_known_users SET joined_at=? WHERE chat_id=? AND user_id=?",
-                          (now_utc().isoformat(),chat_id,target.id))
+                c.execute("""INSERT INTO bot2_known_users(chat_id,user_id,username,full_name,joined_at,last_seen)
+                  VALUES(?,?,?,?,?,?) ON CONFLICT(chat_id,user_id) DO UPDATE SET
+                  joined_at=COALESCE(bot2_known_users.joined_at,excluded.joined_at)""",
+                  (chat_id,target.id,target.username,target.full_name,now_utc().isoformat(),now_utc().isoformat()))
                 c.commit()
         return
     if actor.is_bot or actor.id==OWNER_ID or actor.id==target.id:
@@ -717,15 +732,15 @@ async def handle_chat_member(update: Update, context: ContextTypes.DEFAULT_TYPE)
 async def management_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     q=update.callback_query
     if not q or not q.data or not q.data.startswith("gm:"): return
-    await q.answer()
     chat=q.message.chat if q.message else None
     if not chat: return
     path=context.application.bot_data["bot2_management_db"]
     data=q.data.split(":")
     if data[1]=="close":
+        await q.answer()
         await q.edit_message_text("『𓆩 ★ پنل مدیریت بسته شد ★ 𓆪』")
         return
-    owner_only=data[1] in ("betrayaltoggle","betrayalcount","betrayalwindow","betrayalaction","betrayalwarns","setbetrayal","permissions","permflip")
+    owner_only=data[1] in ("betrayal","betrayaltoggle","betrayalcount","betrayalwindow","betrayalaction","betrayalwarns","setbetrayal","permissions","permuser","permflip")
     permission="manage" if owner_only else ("cleanup" if data[1].startswith("purge") else "settings")
     if not await permitted(context,path,chat.id,q.from_user.id,permission):
         await q.answer("دسترسی کافی ندارید.",show_alert=True); return
@@ -822,6 +837,7 @@ async def management_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         return
     else:
         page=data[1]
+    await q.answer()
     fake=Update(update.update_id,callback_query=q)
     await send_panel(fake,context,page,True)
 
@@ -849,7 +865,7 @@ async def group_mute_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
         await msg.reply_text("سکوت انجام نشد؛ دسترسی محدودکردن اعضا را بررسی کنید.")
 
 
-async def register_management_handlers(app: Application, db_path: str) -> None:
+def register_management_handlers(app: Application, db_path: str) -> None:
     init_management_db(db_path)
     app.bot_data["bot2_management_db"]=db_path
     # This group runs before the older fallback handlers in bot2_app.py.
