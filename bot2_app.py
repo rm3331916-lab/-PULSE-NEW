@@ -1319,7 +1319,10 @@ async def ban_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     target = await target_or_silent(update, context, protect_group_admins=True)
     if not target: return
     try:
-        await context.bot.ban_chat_member(update.effective_chat.id,target.id)
+        await context.bot.ban_chat_member(
+            update.effective_chat.id, target.id,
+            revoke_messages=bool(settings(update.effective_chat.id).get("delete_on_kick", 0)),
+        )
         await update.effective_message.reply_text(f"کاربر {target_mention(target)} مسدود شد.",parse_mode="HTML")
     except TelegramError:
         await update.effective_message.reply_text("مسدودسازی انجام نشد.")
@@ -1342,7 +1345,10 @@ async def kick_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     target = await target_or_silent(update, context, protect_group_admins=True)
     if not target: return
     try:
-        await context.bot.ban_chat_member(update.effective_chat.id,target.id)
+        await context.bot.ban_chat_member(
+            update.effective_chat.id, target.id,
+            revoke_messages=bool(settings(update.effective_chat.id).get("delete_on_kick", 0)),
+        )
         await context.bot.unban_chat_member(update.effective_chat.id,target.id,only_if_banned=True)
         await update.effective_message.reply_text(f"کاربر {target_mention(target)} از گروه اخراج شد.",parse_mode="HTML")
     except TelegramError:
@@ -1542,6 +1548,12 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
     if not reason and s.get("lock_forward",0) and (msg.forward_origin is not None):
         reason = "forward"
     flags = get_panel_flags(chat.id)
+    if not reason and flags.get("media_edit_lock", 0) and msg.edit_date and (
+        msg.photo or msg.video or msg.animation or msg.audio or msg.voice or msg.document or msg.video_note
+    ):
+        reason = "media_edit"
+    if not reason and flags.get("delete_poll_edits", 0) and msg.edit_date and msg.poll:
+        reason = "poll_edit"
     if not reason and flags.get("lock_text", 0) and msg.text and not msg.text.startswith("/"):
         reason = "text"
     if not reason and flags.get("lock_photo", 0) and msg.photo:
