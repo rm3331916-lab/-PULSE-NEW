@@ -556,7 +556,7 @@ async def revoke_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     await update.effective_message.reply_text(f"اشتراک ویژه گروه {gid} لغو شد.")
 
 SPAM_PATTERNS = (
-    re.compile(r"(?:crypto|casino|betting|giveaway|airdrop|double your money|free prize)", re.I),
+    re.compile(r"(?:double your money|free prize|claim your prize|guaranteed profit|casino bonus|betting bonus|free crypto|limited time investment offer)", re.I),
 )
 
 async def cached_admin_ids(chat_id: int, bot) -> set[int]:

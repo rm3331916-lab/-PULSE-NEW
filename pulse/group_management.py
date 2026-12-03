@@ -716,7 +716,8 @@ async def moderation_and_text_handler(update: Update, context: ContextTypes.DEFA
                 await send_panel(update,context,"home")
             return
         if shortcut in ("راهنما", "دستورات", "کمک"):
-            await send_panel(update,context,"help")
+            if await permitted(context,path,chat.id,user.id,"manage"):
+                await send_panel(update,context,"help")
             return
         if shortcut in ("تنظیمات", "تنظیمات گروه"):
             if await permitted(context,path,chat.id,user.id,"settings"):

@@ -2,7 +2,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from pulse.group_management import init_management_db, group_controls, set_control, parse_mute_duration
+from pulse.group_management import (
+    init_management_db, group_controls, set_control, parse_mute_duration,
+    contains_profanity, register_panel_session, get_panel_session, touch_panel_session,
+)
 
 
 class GroupManagementTests(unittest.TestCase):
@@ -35,6 +38,30 @@ class GroupManagementTests(unittest.TestCase):
             self.assertTrue(is_bot_call(phrase), phrase)
         for phrase in ("ربات امروز خیلی خوب بود", "چرا اینقدر ربات ربات میکنی", "سلام"):
             self.assertFalse(is_bot_call(phrase), phrase)
+
+    def test_new_groups_default_to_delete_and_warn_for_profanity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / "bot2.sqlite3")
+            init_management_db(path)
+            controls = group_controls(path, -100987)
+            self.assertEqual(controls["profanity_mode"], "warn")
+
+    def test_profanity_detection_matches_whole_words_only(self):
+        self.assertTrue(contains_profanity("این یک واژه بی‌شرف است"))
+        self.assertTrue(contains_profanity("این متن حرامزاده است"))
+        self.assertFalse(contains_profanity("گوهری زیبا"))
+        self.assertFalse(contains_profanity("گفتگو درباره گروه"))
+
+    def test_panel_session_is_owned_and_refreshable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / "bot2.sqlite3")
+            init_management_db(path)
+            first = register_panel_session(path, -100123, 77, 42)
+            session = get_panel_session(path, -100123, 77)
+            self.assertEqual(session["owner_id"], 42)
+            refreshed = touch_panel_session(path, -100123, 77, 42)
+            self.assertNotEqual(first, refreshed)
+            self.assertEqual(get_panel_session(path, -100123, 77)["expires_at"], refreshed)
 
     def test_unknown_control_is_ignored(self):
         with tempfile.TemporaryDirectory() as directory:
