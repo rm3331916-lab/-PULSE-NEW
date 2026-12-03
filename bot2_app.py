@@ -1084,7 +1084,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         }
         target = ("speaker" if key.startswith("speaker_") else
                   f"locks:{lock_page[key]}" if key in lock_page else
-                  f"settings:{2 if key in ('media_edit_lock','clear_rank_on_leave','delete_on_kick','send_as_title') else 3 if key in ('poll_status','delete_poll_edits','return_invite','delete_bot_messages') else 1}")
+                  f"settings:{2 if key in ('media_edit_lock','clear_rank_on_leave','delete_on_kick','send_as_title') else 3 if key in ('poll_status','delete_poll_edits','return_invite','delete_bot_messages','welcome','anti_spam') else 1}")
         fake = Update(update.update_id, callback_query=q)
         await show_panel(fake, context, target)
         return
