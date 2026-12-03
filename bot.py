@@ -20,6 +20,10 @@ logging.basicConfig(
 )
 logger = logging.getLogger("PULSE")
 
+# Avoid emitting Telegram API request URLs, which may contain the bot token.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
+
 
 async def start_voice_account(application: Application) -> None:
     """Start the optional PULSE ACCOUNT without taking down the bot on failure."""
