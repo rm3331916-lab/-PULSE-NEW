@@ -809,7 +809,10 @@ async def moderation_and_text_handler(update: Update, context: ContextTypes.DEFA
             target=msg.reply_to_message.from_user if msg.reply_to_message else user
             await msg.reply_text(await user_stats_text(path,chat.id,target.id,target.full_name,target.username),parse_mode="HTML")
             return
-        if raw.startswith("اخطار") and msg.reply_to_message and msg.reply_to_message.from_user:
+        if raw.startswith("اخطار"):
+            if not msg.reply_to_message or not msg.reply_to_message.from_user:
+                await msg.reply_text("برای اخطار، روی پیام عضو ریپلای کنید.")
+                return
             if await permitted(context,path,chat.id,user.id,"moderate"):
                 target=msg.reply_to_message.from_user
                 if target.is_bot or target.id==OWNER_ID:
@@ -819,7 +822,10 @@ async def moderation_and_text_handler(update: Update, context: ContextTypes.DEFA
                     await msg.reply_text(f"برای {target.full_name} اخطار ثبت شد: {count}")
                     await enforce_member_warning(path,context,chat.id,target.id,count)
             return
-        if raw=="حذف" and msg.reply_to_message:
+        if raw in ("حذف", "حذف پیام", "پاک کردن پیام"):
+            if not msg.reply_to_message:
+                await msg.reply_text("برای حذف پیام، روی همان پیام ریپلای کنید.")
+                return
             if await permitted(context,path,chat.id,user.id,"cleanup"):
                 try:
                     await msg.reply_to_message.delete()
@@ -835,7 +841,10 @@ async def moderation_and_text_handler(update: Update, context: ContextTypes.DEFA
             set_control(path,chat.id,key,value)
             await msg.reply_text(f"{'قفل' if value=='block' else 'بازکردن'} {'لینک' if key=='link_mode' else 'فوروارد'} انجام شد.")
             return
-        if raw.startswith("سکوت") and msg.reply_to_message and msg.reply_to_message.from_user:
+        if raw.startswith("سکوت"):
+            if not msg.reply_to_message or not msg.reply_to_message.from_user:
+                await msg.reply_text("برای سکوت، روی پیام عضو ریپلای کنید؛ نمونه: سکوت ۱۰")
+                return
             if await permitted(context,path,chat.id,user.id,"moderate"):
                 parts=raw.split()
                 minutes=parse_mute_duration(parts,10)
@@ -876,7 +885,10 @@ async def moderation_and_text_handler(update: Update, context: ContextTypes.DEFA
             if await permitted(context,path,chat.id,user.id,"settings"):
                 await send_panel(update,context,"subscription")
             return
-        if raw in ("رفع سکوت", "لغو سکوت", "آزاد کردن") and msg.reply_to_message and msg.reply_to_message.from_user:
+        if raw in ("رفع سکوت", "لغو سکوت", "آزاد کردن"):
+            if not msg.reply_to_message or not msg.reply_to_message.from_user:
+                await msg.reply_text("برای رفع سکوت، روی پیام همان عضو ریپلای کنید.")
+                return
             if await permitted(context,path,chat.id,user.id,"moderate"):
                 target=msg.reply_to_message.from_user
                 try:
