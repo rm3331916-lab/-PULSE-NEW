@@ -147,6 +147,12 @@ def init_db() -> None:
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY(chat_id,flag_key)
         );
+        CREATE TABLE IF NOT EXISTS group_lock_state(
+            chat_id INTEGER PRIMARY KEY,
+            locked INTEGER NOT NULL DEFAULT 0,
+            original_permissions TEXT NOT NULL DEFAULT '{}',
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
         CREATE TABLE IF NOT EXISTS subscriptions(
             chat_id INTEGER PRIMARY KEY, plan TEXT NOT NULL DEFAULT 'uninstalled',
             expires_at TEXT, updated_by INTEGER, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -232,6 +238,70 @@ def set_panel_value(chat_id: int, key: str, value: int) -> None:
             (chat_id, key, int(value)),
         )
         conn.commit()
+
+CHAT_PERMISSION_FIELDS = (
+    "can_send_messages", "can_send_audios", "can_send_documents",
+    "can_send_photos", "can_send_videos", "can_send_video_notes",
+    "can_send_voice_notes", "can_send_polls", "can_send_other_messages",
+    "can_add_web_page_previews", "can_change_info", "can_invite_users",
+    "can_pin_messages", "can_manage_topics",
+)
+
+def get_group_lock_state(chat_id: int) -> tuple[bool, dict]:
+    with db() as conn:
+        row = conn.execute(
+            "SELECT locked,original_permissions FROM group_lock_state WHERE chat_id=?",
+            (chat_id,),
+        ).fetchone()
+    if not row:
+        return False, {}
+    try:
+        saved = json.loads(row["original_permissions"] or "{}")
+    except (TypeError, ValueError):
+        saved = {}
+    return bool(row["locked"]), saved if isinstance(saved, dict) else {}
+
+def save_group_lock_state(chat_id: int, locked: bool, permissions: dict) -> None:
+    with db() as conn:
+        conn.execute(
+            "INSERT INTO group_lock_state(chat_id,locked,original_permissions) VALUES(?,?,?) "
+            "ON CONFLICT(chat_id) DO UPDATE SET locked=excluded.locked,"
+            "original_permissions=excluded.original_permissions,updated_at=CURRENT_TIMESTAMP",
+            (chat_id, int(locked), json.dumps(permissions, ensure_ascii=False)),
+        )
+        conn.commit()
+
+async def toggle_group_lock(chat_id: int, bot) -> bool:
+    """Lock/unlock ordinary members while preserving the group's original default permissions."""
+    locked, original = get_group_lock_state(chat_id)
+    if not locked:
+        group = await bot.get_chat(chat_id)
+        current = getattr(group, "permissions", None)
+        if current is None:
+            raise ValueError("تنظیمات فعلی دسترسی گروه از تلگرام دریافت نشد.")
+        snapshot = {field: getattr(current, field, None) for field in CHAT_PERMISSION_FIELDS}
+        if all(value is None for value in snapshot.values()):
+            raise ValueError("تنظیمات فعلی دسترسی گروه قابل ذخیره‌سازی نیست.")
+        await bot.set_chat_permissions(
+            chat_id=chat_id,
+            permissions=ChatPermissions(can_send_messages=False),
+        )
+        save_group_lock_state(chat_id, True, snapshot)
+        return True
+
+    if not original:
+        raise ValueError("تنظیمات قبلی گروه موجود نیست؛ برای جلوگیری از تغییر ناخواسته، بازکردن خودکار انجام نشد.")
+    restored = ChatPermissions(**{
+        field: original[field] for field in CHAT_PERMISSION_FIELDS if field in original
+    })
+    await bot.set_chat_permissions(chat_id=chat_id, permissions=restored)
+    save_group_lock_state(chat_id, False, {})
+    return False
+
+def group_lock_button(chat_id: int) -> InlineKeyboardButton:
+    locked, _ = get_group_lock_state(chat_id)
+    label = "باز کردن گروه" if locked else "قفل گروه"
+    return InlineKeyboardButton(fancy_button_label(label), callback_data="group_lock:toggle")
 
 def action_mode_button(chat_id: int, key: str, label: str) -> InlineKeyboardButton:
     names = ("حذف پیام", "سکوت ۵ دقیقه", "بن")
@@ -863,7 +933,11 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
                 "جزئیات صفحات ۴ تا ۷ در مشخصات تأییدشده موجود نیست؛ برای جلوگیری از ساخت گزینه‌های حدسی، این صفحات هنوز ساخته نشده‌اند.")
             markup = panel_footer([[InlineKeyboardButton(fancy_button_label("صفحه ۱"), callback_data="panel:settings:1")]])
         else:
-            rows = [[panel_flag_button(label, key, {**flags, **s})] for label, key in entries]
+            rows = [
+                [group_lock_button(gid)] if key == "global_lock"
+                else [panel_flag_button(label, key, {**flags, **s})]
+                for label, key in entries
+            ]
             nav = []
             if page != "1": nav.append(InlineKeyboardButton(fancy_button_label("صفحه قبل"), callback_data=f"panel:settings:{int(page)-1}"))
             if page != "3": nav.append(InlineKeyboardButton(fancy_button_label("صفحه بعد"), callback_data=f"panel:settings:{int(page)+1}"))
@@ -1005,7 +1079,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         await q.edit_message_text(help_page_text(page, q.from_user), reply_markup=help_keyboard(page), parse_mode="HTML", disable_web_page_preview=True)
         return
     chat = q.message.chat if q.message else None
-    if data.startswith(("panel:", "toggle:", "flag:", "mode:", "unsupported:", "stats:", "do:")) and chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
+    if data.startswith(("panel:", "toggle:", "flag:", "mode:", "unsupported:", "stats:", "do:", "group_lock:")) and chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
         if not await is_group_installed(chat.id):
             await q.answer("ابتدا سازنده باید دستور نصب را اجرا و اشتراک را فعال کند.", show_alert=True)
             return
@@ -1070,6 +1144,21 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         fake = Update(update.update_id, callback_query=q)
         await show_panel(fake, context, return_to)
         return
+    if data in ("group_lock:toggle", "flag:global_lock"):
+        if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+            await q.answer("قفل گروه فقط داخل گروه قابل تغییر است.", show_alert=True)
+            return
+        try:
+            now_locked = await toggle_group_lock(chat.id, context.bot)
+        except (TelegramError, ValueError, TypeError) as exc:
+            LOG.warning("Could not change group lock for chat_id=%s: %s", chat.id, exc)
+            await q.answer(str(exc) if isinstance(exc, ValueError) else "تغییر وضعیت قفل گروه از طرف تلگرام انجام نشد.", show_alert=True)
+            return
+        await q.answer("گروه قفل شد؛ اعضای عادی نمی‌توانند پیام بفرستند." if now_locked
+                       else "گروه باز شد؛ دسترسی‌های قبلی اعضا برگشت.")
+        fake = Update(update.update_id, callback_query=q)
+        await show_panel(fake, context, "settings:1")
+        return
     if data.startswith("flag:"):
         if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
             await q.answer("این تنظیم فقط داخل گروه قابل تغییر است.", show_alert=True)
@@ -1090,7 +1179,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             set_panel_flag(chat.id, key, 0 if current else 1)
         elif key in {
             "auto_lock", "auto_cleanup", "strict_primary", "strict_secondary",
-            "global_lock", "clear_rank_on_leave", "send_as_title", "poll_status",
+            "clear_rank_on_leave", "send_as_title", "poll_status",
             "return_invite", "delete_bot_messages", "speaker_auto_chat",
             "speaker_auto_mode", "speaker_reactive",
         }:
