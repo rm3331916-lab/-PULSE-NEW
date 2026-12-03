@@ -1554,7 +1554,7 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
         reason = "media_edit"
     if not reason and flags.get("delete_poll_edits", 0) and msg.edit_date and msg.poll:
         reason = "poll_edit"
-    if not reason and flags.get("lock_text", 0) and msg.text and not msg.text.startswith("/"):
+    if not reason and flags.get("lock_text", 0) and text and not (msg.text or "").startswith("/"):
         reason = "text"
     if not reason and flags.get("lock_photo", 0) and msg.photo:
         reason = "photo"
@@ -1564,7 +1564,7 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
         reason = "animation"
     if not reason and flags.get("lock_contact", 0) and msg.contact:
         reason = "contact"
-    if not reason and flags.get("lock_audio", 0) and msg.audio:
+    if not reason and flags.get("lock_audio", 0) and (msg.audio or msg.voice):
         reason = "audio"
     if not reason and flags.get("lock_music", 0) and msg.audio and (msg.audio.title or msg.audio.performer):
         reason = "music"
