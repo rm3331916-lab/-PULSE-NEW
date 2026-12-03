@@ -265,6 +265,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = update.effective_user
     chat = update.effective_chat
     if chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
+        if not await is_group_installed(chat.id):
+            return
         ensure_group(chat.id, chat.title or "")
         await update.effective_message.reply_text("PULSE فعال است. برای بازکردن پنل، «پنل» را بفرست.")
         return
@@ -292,6 +294,9 @@ def help_page_text(page: int, user) -> str:
     return (f"<b>راهنمای PULSE | صفحه {page + 1} از {len(HELP_PAGES)} — {html.escape(title)}</b>\n"
             f"درخواست توسط: <a href=\"tg://user?id={uid}\">{name}</a>\n\n{html.escape(body)}")
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    chat = update.effective_chat
+    if chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP) and not await require_admin(update, context):
+        return
     await update.effective_message.reply_text(help_page_text(0, update.effective_user), reply_markup=help_keyboard(0), parse_mode="HTML", disable_web_page_preview=True)
 
 async def install_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -350,6 +355,9 @@ async def nickname_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     await message.reply_text("لقب ربات پاک شد." if not value else f"لقب ربات ثبت شد: {value[:100]}")
 
 async def ping(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    chat = update.effective_chat
+    if chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP) and not await require_admin(update, context):
+        return
     await update.effective_message.reply_text("PULSE BOT 2: اتصال برقرار است.")
 
 async def show_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -698,8 +706,9 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     q = update.callback_query
     if not q:
         return
-    await q.answer()
     data = q.data or ""
+    if not data.startswith("install:plan:"):
+        await q.answer()
     if data.startswith("install:plan:"):
         chat = q.message.chat if q.message else None
         if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP) or not is_owner(q.from_user.id):
@@ -758,7 +767,10 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             is_admin = member.status in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER) or is_owner(q.from_user.id)
         except TelegramError:
             is_admin = False
-        if is_admin and not await is_channel_member(q.from_user.id, context.bot):
+        if not is_admin:
+            await q.answer("فقط مدیران گروه اجازه استفاده از این بخش را دارند.", show_alert=True)
+            return
+        if not await is_channel_member(q.from_user.id, context.bot):
             await q.answer("برای استفاده از پنل، ابتدا عضو کانال رسمی PULSE شو.", show_alert=True)
             if q.message:
                 await q.message.reply_text("عضویت در کانال برای اجرای دستورات مدیریتی الزامی است.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("عضویت در کانال PULSE", url=CHANNEL_JOIN_URL)]]))
@@ -1039,7 +1051,8 @@ async def report_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     await show_panel(update, context, "stats")
 
 async def subscription_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await show_panel(update, context, "subscription")
+    if await require_admin(update, context):
+        await show_panel(update, context, "subscription")
 
 async def grant_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.effective_user or not is_owner(update.effective_user.id):
