@@ -775,6 +775,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             c.execute("INSERT INTO group_installations(chat_id,plan,installed_at,expires_at,installed_by) VALUES(?,?,?,?,?) ON CONFLICT(chat_id) DO UPDATE SET plan=excluded.plan,installed_at=excluded.installed_at,expires_at=excluded.expires_at,installed_by=excluded.installed_by", (chat.id, plan, now.isoformat(), expiry.isoformat(), q.from_user.id))
             c.execute("INSERT INTO subscriptions(chat_id,plan,expires_at,updated_by) VALUES(?,?,?,?) ON CONFLICT(chat_id) DO UPDATE SET plan=excluded.plan,expires_at=excluded.expires_at,updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP", (chat.id, plan, expiry.isoformat(), q.from_user.id))
             c.commit()
+        await q.answer("اشتراک فعال شد.")
         try:
             group = await context.bot.get_chat(chat.id)
             bot_member = await context.bot.get_chat_member(chat.id, context.bot.id)
@@ -828,6 +829,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             return
         member = await context.bot.get_chat_member(chat.id, q.from_user.id)
         if member.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER) and not is_owner(q.from_user.id):
+            await q.answer("فقط مدیران گروه اجازه دیدن آمار را دارند.", show_alert=True)
             return
         if data == "stats:home":
             view, page = "home", 0
@@ -859,6 +861,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             return
         member = await context.bot.get_chat_member(chat.id, q.from_user.id)
         if member.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER) and not is_owner(q.from_user.id):
+            await q.answer("فقط مدیران گروه اجازه تغییر تنظیمات را دارند.", show_alert=True)
             return
         parts = data.split(":")
         key = parts[1]
