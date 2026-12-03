@@ -217,7 +217,11 @@ async def is_channel_member(user_id: int, bot) -> bool:
 
 async def channel_join_prompt(message) -> None:
     keyboard = InlineKeyboardMarkup([[InlineKeyboardButton("عضویت در کانال PULSE", url=CHANNEL_JOIN_URL)]])
-    await message.reply_text("برای استفاده از دستورات مدیریتی ربات، ابتدا باید عضو کانال رسمی PULSE شوی.", reply_markup=keyboard)async def require_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:    if not await is_group_admin(update, context):        return False
+    await message.reply_text("برای استفاده از دستورات مدیریتی ربات، ابتدا باید عضو کانال رسمی PULSE شوی.", reply_markup=keyboard)
+
+async def require_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    if not await is_group_admin(update, context):
+        return False
     chat, user, message = update.effective_chat, update.effective_user, update.effective_message
     if not chat or not user or not await is_group_installed(chat.id):
         return False
@@ -244,7 +248,7 @@ def panel_footer(rows: list[list[InlineKeyboardButton]], back: str | None = "pan
     rows.append(nav)
     return InlineKeyboardMarkup(rows)
 def main_keyboard(owner: bool = False) -> InlineKeyboardMarkup:
-    # Rebuilt entry panel: only sections with a real route are exposed.
+    # Main menu rebuilt around the requested Persian sections.
     rows = [
         [InlineKeyboardButton(fancy_button_label("لیست ها"), callback_data="panel:lists:1"),
          InlineKeyboardButton(fancy_button_label("DIGIANTI"), callback_data="panel:digianti")],
@@ -434,9 +438,13 @@ async def show_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     role = status_map.get(current_member.status, "نامشخص") if current_member else "نامشخص"
     custom_title = (getattr(current_member, "custom_title", None) or "---") if current_member else "---"
 
-    name = html.escape(target.full_name or "کاربر")    body = (
-        f"🔸نام کاربر : <a href=\"tg://user?id={target.id}\">{name}</a>\n"        f"🔸مقام : {html.escape(role)} ✈️\n"
-        f"🔸ایدی عددی : <code>{target.id}</code>\n"        f"🔸لقب کاربر : {html.escape(custom_title)}\n"        f"🔹شناسه گروه : <code>{chat.id}</code>\n\n"
+    name = html.escape(target.full_name or "کاربر")
+    body = (
+        f"🔸نام کاربر : <a href=\"tg://user?id={target.id}\">{name}</a>\n"
+        f"🔸مقام : {html.escape(role)} ✈️\n"
+        f"🔸ایدی عددی : <code>{target.id}</code>\n"
+        f"🔸لقب کاربر : {html.escape(custom_title)}\n"
+        f"🔹شناسه گروه : <code>{chat.id}</code>\n\n"
         f"─┅━ آمار کاربر ━┅─\n\n"
         f"📄پیام های امروز : {today_row[0]} عدد\n"
         f"✏️پیام های کل : {total_row[0]} عدد\n"
@@ -653,9 +661,13 @@ async def render_stats(chat_id: int, actor, context: ContextTypes.DEFAULT_TYPE,
                 body += f'\n{medal} <a href="tg://user?id={r["user_id"]}">{name}</a> — <b>{r["messages"]}</b> پیام'
     return body, stats_keyboard(view,page), title
 
-async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section: str) -> None:    chat = update.effective_chat    if not chat: return
+
+async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section: str) -> None:
+    chat = update.effective_chat
+    if not chat: return
     gid = chat.id
-    s = settings(gid) if chat.type in (ChatType.GROUP, ChatType.SUPERGROUP) else {}    owner = bool(update.effective_user and is_owner(update.effective_user.id))
+    s = settings(gid) if chat.type in (ChatType.GROUP, ChatType.SUPERGROUP) else {}
+    owner = bool(update.effective_user and is_owner(update.effective_user.id))
     if section == "home":
         text = panel_header("پنل مدیریت PULSE", update, "بخش موردنظر را انتخاب کن.")
         markup = main_keyboard(owner)
@@ -667,33 +679,32 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
         else:
             labels = ["اشتراک لینک", "اطلاعات تکمیلی", "آمار چت", "فیلتر کلمات"]
             callbacks = ["do:invite", "do:group_info", "panel:stats", "do:filters"]
-        rows = [[InlineKeyboardButton(fancy_button_label(labels[i]), callback_data=callbacks[i])] for i in range(len(labels))]
+        rows = [[InlineKeyboardButton(fancy_button_label(label), callback_data=callback)]
+                for label, callback in zip(labels, callbacks)]
         rows.append([InlineKeyboardButton(fancy_button_label("صفحه قبل" if page == 2 else "صفحه بعد"),
-                                           callback_data=f"panel:lists:{1 if page == 2 else 2}")])
+                                          callback_data=f"panel:lists:{1 if page == 2 else 2}")])
         text = panel_header("لیست ها | صفحه " + str(page), update)
         markup = panel_footer(rows)
     elif section == "digianti":
         text = panel_header("DIGIANTI", update,
-            "این بخش در نسخه فعلی به سرویس یا قابلیت مشخصی متصل نیست؛ برای جلوگیری از دکمه نمایشی، فعلاً فقط وضعیت را نشان می‌دهد.")
+            "این بخش هنوز به قابلیت مشخصی متصل نشده است؛ برای جلوگیری از نمایش عملکرد غیرواقعی، فعلاً فقط وضعیت را نشان می‌دهد.")
         markup = panel_footer([])
     elif section == "speaker":
         s = settings(gid) if chat.type in (ChatType.GROUP, ChatType.SUPERGROUP) else {}
         nickname = s.get("bot_nickname") or "ثبت نشده"
-        text = panel_header("سخنگو و فان", update,
-            f"لقب ربات: {nickname}\\nچت خودکار: غیر فعال\\nحالت خودکار: متغییر\\nکلمات خودکار: از ربات\\nزمان خودکار: 3 دقیقه\\nچت واکنشی: غیر فعال\\nکلمات واکنشی: از ربات\\nزمان واکنشی: 20 ثانیه\\n\\nپخش صوتی PULSE ACCOUNT فقط پس از اتصال حساب صوتی و ویس‌چت فعال می‌شود.")
+        hint = (f"لقب ربات: {nickname}\nچت خودکار: غیر فعال\nحالت خودکار: متغییر\n"
+                "کلمات خودکار: از ربات\nزمان خودکار: 3 دقیقه\nچت واکنشی: غیر فعال\n"
+                "کلمات واکنشی: از ربات\nزمان واکنشی: 20 ثانیه\n\n"
+                "پخش صوتی PULSE ACCOUNT تا زمان اتصال موفق حساب صوتی و ویس‌چت فعال نیست.")
+        text = panel_header("سخنگو و فان", update, hint)
         markup = panel_footer([])
     elif section == "help":
-        text = panel_header("راهنما", update, "متن نهایی راهنما هنوز طبق درخواست مالک تنظیم نشده است. راهنمای فعلی از دستور /help در دسترس است.")
+        text = panel_header("راهنما", update,
+            "متن نهایی راهنما هنوز طبق درخواست مالک تنظیم نشده است. راهنمای فعلی از دستور /help در دسترس است.")
         markup = panel_footer([[InlineKeyboardButton(fancy_button_label("بازکردن راهنمای فعلی"), callback_data="help:0")]])
     elif section == "group":
         text = panel_header("مدیریت گروه", update)
         markup = panel_footer([[InlineKeyboardButton(fancy_button_label("تنظیمات گروه"), callback_data="panel:settings"), InlineKeyboardButton(fancy_button_label("امنیت و ضداسپم"), callback_data="panel:security")], [InlineKeyboardButton(fancy_button_label("مدیران و دسترسی‌ها"), callback_data="panel:admins"), InlineKeyboardButton(fancy_button_label("اعضا و فیلترها"), callback_data="panel:members")], [InlineKeyboardButton(fancy_button_label("گزارش و آمار"), callback_data="panel:stats")]])
-    elif section == "nickname":
-        text = panel_header("لقب ربات", update, "برای تغییر در گروه بنویس: لقب ربات متن دلخواه")
-        markup = panel_footer([])
-    elif section == "voice":
-        text = panel_header("وضعیت صدا", update, "برای آزمایش واقعی از دستور /voicetest استفاده کن. اتصال حساب صوتی هنوز باید در Railway بررسی شود.")
-        markup = panel_footer([])
     elif section == "settings":
         text = panel_header("تنظیمات گروه", update)
         markup = panel_footer([[InlineKeyboardButton(fancy_button_label(f"{toggle(s.get('welcome',1))}خوشامدگویی:"), callback_data="toggle:welcome:settings"), InlineKeyboardButton(fancy_button_label(f"{toggle(s.get('anti_spam',1))}ضداسپم:"), callback_data="toggle:anti_spam:settings")], [InlineKeyboardButton(fancy_button_label(f"{toggle(s.get('anti_flood',1))}ضدسیل:"), callback_data="toggle:anti_flood:settings"), InlineKeyboardButton(fancy_button_label(f"{toggle(s.get('lock_links',0))}قفل لینک:"), callback_data="toggle:lock_links:settings")], [InlineKeyboardButton(fancy_button_label(f"{toggle(s.get('lock_forward',0))}قفل فوروارد:"), callback_data="toggle:lock_forward:settings")]])
@@ -847,7 +858,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         if action == "admins":
             if chat:
                 admins = await context.bot.get_chat_administrators(chat.id)
-                body = "مدیران گروه:\\n" + "\\n".join(
+                body = "مدیران گروه:\n" + "\n".join(
                     f"• {m.user.full_name} — {m.user.id}" for m in admins[:30])
             else:
                 body = "این گزینه را داخل گروه اجرا کنید."
@@ -868,26 +879,26 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         elif action == "invite":
             if chat:
                 try:
-                    invite_link = getattr(await context.bot.get_chat(chat.id), "invite_link", None)
-                    if not invite_link:
-                        invite_link = await context.bot.export_chat_invite_link(chat.id)
+                    group = await context.bot.get_chat(chat.id)
+                    invite_link = getattr(group, "invite_link", None) or await context.bot.export_chat_invite_link(chat.id)
                     body = "لینک دعوت گروه:\\n" + invite_link
                 except TelegramError:
-                    body = "ساخت لینک دعوت ممکن نشد؛ ربات باید مجوز دعوت یا مدیریت لینک‌ها را داشته باشد."            else:
+                    body = "ساخت لینک دعوت ممکن نشد؛ دسترسی مدیریت لینک‌ها را بررسی کن."
+            else:
                 body = "این گزینه را داخل گروه اجرا کنید."
         elif action == "group_info":
             if chat:
                 try:
                     group = await context.bot.get_chat(chat.id)
-                    body = (f"نام گروه: {group.title or '---'}\\n"
-                            f"شناسه گروه: {chat.id}\\n"
-                            f"نوع گروه: {chat.type}\\n"
-                            f"تعداد اعضا: {await context.bot.get_chat_member_count(chat.id)}")
+                    count = await context.bot.get_chat_member_count(chat.id)
+                    body = (f"نام گروه: {group.title or '---'}\\nشناسه گروه: {chat.id}\\n"
+                            f"نوع گروه: {chat.type}\\nتعداد اعضا: {count}")
                 except TelegramError:
                     body = "دریافت اطلاعات گروه ممکن نشد."
             else:
                 body = "این گزینه را داخل گروه اجرا کنید."
-        elif action == "permissions":            body = "PULSE باید مدیر گروه باشد و مجوز حذف پیام‌ها و محدودکردن اعضا را داشته باشد."
+        elif action == "permissions":
+            body = "PULSE باید مدیر گروه باشد و مجوز حذف پیام‌ها و محدودکردن اعضا را داشته باشد."
         elif action == "filters":
             if chat:
                 with db() as c:
@@ -897,7 +908,8 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 body = "این گزینه را داخل گروه اجرا کنید."
         elif action == "groups":
             if not is_owner(q.from_user.id):
-                await q.answer("فقط مالک ربات.", show_alert=True); return            with db() as c:
+                await q.answer("فقط مالک ربات.", show_alert=True); return
+            with db() as c:
                 rows = c.execute("SELECT chat_id,title FROM group_settings ORDER BY title LIMIT 40").fetchall()
             body = "گروه‌های ثبت‌شده:\n" + ("\n".join(f"• {r['title'] or 'بدون عنوان'} — {r['chat_id']}" for r in rows) or "گروهی ثبت نشده است.")
         else:
@@ -936,7 +948,8 @@ async def resolve_target(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         return (await context.bot.get_chat_member(chat.id, user_id)).user
     except TelegramError:
-        with db() as c:            row = c.execute("SELECT user_id,username,full_name FROM seen_members WHERE chat_id=? AND user_id=?",
+        with db() as c:
+            row = c.execute("SELECT user_id,username,full_name FROM seen_members WHERE chat_id=? AND user_id=?",
                             (chat.id,user_id)).fetchone()
         if not row: return None
         from telegram import User
@@ -1092,7 +1105,8 @@ async def lock_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     set_setting(update.effective_chat.id, keys[target], value)
     await update.effective_message.reply_text(f"قفل {target} {toggle(value)} شد.")
 
-async def unfilter_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:    if not await require_admin(update, context): return
+async def unfilter_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await require_admin(update, context): return
     if not context.args:
         await update.effective_message.reply_text("فرمت: /unfilter کلمه")
         return
@@ -1106,6 +1120,7 @@ async def unfilter_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 async def report_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not await require_admin(update, context): return
     await show_panel(update, context, "stats")
+
 async def subscription_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if await require_admin(update, context):
         await show_panel(update, context, "subscription")
@@ -1114,7 +1129,8 @@ async def grant_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     if not update.effective_user or not is_owner(update.effective_user.id):
         await update.effective_message.reply_text("فقط مالک ربات اجازه دارد."); return
     if len(context.args) < 2 or not context.args[0].lstrip("-").isdigit() or not context.args[1].isdigit():
-        await update.effective_message.reply_text("فرمت: /grant CHAT_ID روز"); return    chat_id, days = int(context.args[0]), max(1,min(int(context.args[1]),3650))
+        await update.effective_message.reply_text("فرمت: /grant CHAT_ID روز"); return
+    chat_id, days = int(context.args[0]), max(1,min(int(context.args[1]),3650))
     expiry = (datetime.now(timezone.utc)+timedelta(days=days)).isoformat()
     with db() as c:
         c.execute("INSERT INTO subscriptions(chat_id,plan,expires_at,updated_by) VALUES(?,?,?,?) "
@@ -1152,7 +1168,8 @@ async def preinstall_gate(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         return
     if await is_group_installed(chat.id):
         if user and message and message.text and (message.text.startswith("/") or resolve_text_alias(message.text) is not None):
-            try:                member = await context.bot.get_chat_member(chat.id, user.id)
+            try:
+                member = await context.bot.get_chat_member(chat.id, user.id)
                 admin_sender = member.status in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER) or is_owner(user.id)
             except TelegramError:
                 admin_sender = False
@@ -1311,7 +1328,8 @@ async def post_init(app: Application) -> None:
         BotCommand("ping", "بررسی اتصال"),
         BotCommand("id", "نمایش شناسه‌ها"),
         BotCommand("groupid", "شناسه گروه"),
-        BotCommand("truthdare", "بازی حقیقت و جرأت"),        BotCommand("voicetest", "آزمایش صدای PULSE ACCOUNT"),
+        BotCommand("truthdare", "بازی حقیقت و جرأت"),
+        BotCommand("voicetest", "آزمایش صدای PULSE ACCOUNT"),
         BotCommand("voicestop", "توقف پخش صدا"),
     ]
     await app.bot.set_my_commands(commands, scope=BotCommandScopeDefault())
@@ -1323,7 +1341,8 @@ async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE)
     if not message or not message.text:
         return
     resolved = resolve_text_alias(message.text)
-    if not resolved:        return
+    if not resolved:
+        return
     command_name, args = resolved
     context._args = args
     callbacks = {
@@ -1331,7 +1350,8 @@ async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE)
         "panel": panel, "settings": settings_command, "security": security_command,
         "admins": admins_command, "permissions": permissions_command, "owner": owner_command,
         "support": support_command, "warn": warn_command, "clearwarn": clearwarn_command, "mute": mute_command,
-        "unmute": unmute_command, "ban": ban_command, "unban": unban_command,        "kick": kick_command, "welcome": welcome_command, "filter": filter_command,
+        "unmute": unmute_command, "ban": ban_command, "unban": unban_command,
+        "kick": kick_command, "welcome": welcome_command, "filter": filter_command,
         "filters": filters_command, "unfilter": unfilter_command, "lock": lock_command,
         "report": report_command, "subscription": subscription_command,
     }
@@ -1368,7 +1388,8 @@ def register_handlers(application: Application) -> None:
         ("grant", grant_command), ("revoke", revoke_command),
     ]
     for name, callback in handlers:
-        application.add_handler(CommandHandler(name, callback))    application.add_handler(
+        application.add_handler(CommandHandler(name, callback))
+    application.add_handler(
         MessageHandler(filters.TEXT & filters.Regex(r"(?i)^ربات$"), bot_keyword_handler),
         group=0,
     )
