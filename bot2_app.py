@@ -1096,6 +1096,15 @@ async def preinstall_gate(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
         return
     if await is_group_installed(chat.id):
+        if user and message and message.text and (message.text.startswith("/") or resolve_text_alias(message.text) is not None):
+            try:
+                member = await context.bot.get_chat_member(chat.id, user.id)
+                admin_sender = member.status in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER) or is_owner(user.id)
+            except TelegramError:
+                admin_sender = False
+            if admin_sender and not await is_channel_member(user.id, context.bot):
+                await channel_join_prompt(message)
+                raise ApplicationHandlerStop
         return
     if user and is_owner(user.id) and message and message.text:
         raw = normalize_text_command(message.text)
