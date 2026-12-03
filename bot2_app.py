@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import logging
 import os
@@ -235,7 +236,15 @@ async def owner_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     if not update.effective_user or not is_owner(update.effective_user.id):
         await update.effective_message.reply_text("این بخش فقط برای مالک ربات است.")
         return
-    await update.effective_message.reply_text("PULSE | پنل مالک", reply_markup=main_keyboard(True))
+    user = update.effective_user
+    display_name = html.escape(user.full_name or "مالک")
+    username = f" (@{html.escape(user.username)})" if user.username else ""
+    header = f'<a href="tg://user?id={user.id}">{display_name}{username}</a>'
+    await update.effective_message.reply_text(
+        f"{header}\nپنل مالک",
+        reply_markup=main_keyboard(True),
+        parse_mode="HTML",
+    )
 
 async def support_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.effective_message.reply_text(
@@ -312,7 +321,11 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
         else:
             with db() as c:
                 count = c.execute("SELECT COUNT(*) FROM group_settings").fetchone()[0]
-            text = f"پنل مالک PULSE\nشناسه مالک: {OWNER_ID}\nگروه‌های ثبت‌شده: {count}\n\nدستورهای مالک:\n/grant CHAT_ID روز\n/revoke CHAT_ID"
+            opener = update.effective_user
+            display_name = html.escape(opener.full_name or "مالک")
+            username = f" (@{html.escape(opener.username)})" if opener.username else ""
+            header = f'<a href="tg://user?id={opener.id}">{display_name}{username}</a>'
+            text = f"{header}\nپنل مالک\nشناسه مالک: {OWNER_ID}\nگروه‌های ثبت‌شده: {count}\n\nدستورهای مالک:\n/grant CHAT_ID روز\n/revoke CHAT_ID"
             markup = InlineKeyboardMarkup([[InlineKeyboardButton("گزارش گروه‌ها", callback_data="do:groups")],
                                            [InlineKeyboardButton("بازگشت", callback_data="panel:home")]])
     else:
