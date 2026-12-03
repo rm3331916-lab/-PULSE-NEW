@@ -46,7 +46,9 @@ Owner-only commands:
 
 - Flood detection uses a short in-memory time window and deletes the triggering message, then attempts a short mute.
 - Repeated identical messages and a small set of obvious scam phrases can be deleted.
-- Link and forwarded-message locks are separate group settings and are off by default.
+- Link and forwarded-message locks are separate group settings and are off by default. Their panel action can be cycled between delete-only, a five-minute mute, and a ban.
+- Media, text, Persian/English character, username, hashtag, location, emoji, inline-bot, and video-note restrictions are available in the five lock pages.
+- The profanity matcher uses a small built-in Persian word list; review it for your group's language before enabling it.
 - Admin messages and the configured owner are exempt.
 - Thresholds are intentionally conservative to reduce false positives.
 
