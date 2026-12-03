@@ -177,6 +177,42 @@ class PanelSettingsRegressionTests(unittest.IsolatedAsyncioTestCase):
 
 
 
+class RuntimeLockTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.old_db_path = bot2_app.DB_PATH
+        bot2_app.DB_PATH = Path(self.temp.name) / "locks.sqlite3"
+        bot2_app.init_db()
+
+    def tearDown(self):
+        bot2_app.DB_PATH = self.old_db_path
+        self.temp.cleanup()
+
+    async def _run_text_lock(self, text):
+        user = User(id=77, first_name="Member", is_bot=False)
+        message = SimpleNamespace(text=text, caption=None, delete=AsyncMock())
+        update = SimpleNamespace(
+            effective_message=message,
+            effective_chat=SimpleNamespace(id=-100123, title="Test", type=bot2_app.ChatType.SUPERGROUP),
+            effective_user=user,
+        )
+        context = SimpleNamespace(bot=SimpleNamespace())
+        with patch("bot2_app.is_group_installed", new_callable=AsyncMock, return_value=True), \
+             patch("bot2_app.settings", return_value={"anti_flood": 0, "lock_links": 0, "lock_forward": 0, "anti_spam": 0}), \
+             patch("bot2_app.get_panel_flags", return_value={"lock_text": 1}), \
+             patch("bot2_app.cached_admin_ids", new_callable=AsyncMock, return_value=set()):
+            await bot2_app.moderation_handler(update, context)
+        return message
+
+    async def test_enabled_text_lock_deletes_regular_text(self):
+        message = await self._run_text_lock("سلام")
+        message.delete.assert_awaited_once()
+
+    async def test_enabled_text_lock_does_not_delete_slash_commands(self):
+        message = await self._run_text_lock("/help")
+        message.delete.assert_not_awaited()
+
+
 class ChannelMembershipGateTests(unittest.IsolatedAsyncioTestCase):
     async def _run_gate(self, text):
         update = SimpleNamespace(
