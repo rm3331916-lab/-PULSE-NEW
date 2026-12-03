@@ -726,8 +726,18 @@ def build_application(token: str) -> Application:
     for name, callback in handlers:
         app.add_handler(CommandHandler(name,callback))
     # میان‌برهای فارسی؛ نام فرمان‌های رسمی تلگرام نمی‌تواند فارسی باشد.
-    app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.Regex(re.compile(r"^\s*پنل\s*$")), panel))
-    app.add_handler(MessageHandler(filters.Regex(re.compile(r"^\s*راهنما\s*$")), help_command))
+    # Persian text shortcuts are available in private chat too; group shortcuts are
+    # handled by pulse.group_management to avoid duplicate replies.
+    app.add_handler(MessageHandler(
+        filters.ChatType.PRIVATE & filters.TEXT &
+        filters.Regex(re.compile(r"^\s*(?:پنل|پنل\s+مدیریت)[؟?!،,.…]*\s*$")),
+        panel,
+    ))
+    app.add_handler(MessageHandler(
+        filters.ChatType.PRIVATE & filters.TEXT &
+        filters.Regex(re.compile(r"^\s*(?:راهنما|کمک|دستورات)[؟?!،,.…]*\s*$")),
+        help_command,
+    ))
     # Legacy panel callback handler must not intercept game callback data.
     app.add_handler(CallbackQueryHandler(callback_handler), group=10)
     return app
