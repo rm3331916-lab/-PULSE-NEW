@@ -117,3 +117,13 @@ class GroupStatisticsTests(unittest.TestCase):
         self.assertIn("stats:home", callbacks)
         callbacks2 = [button.callback_data for row in stats_keyboard("top", 1).inline_keyboard for button in row]
         self.assertIn("stats:view:top:0", callbacks2)
+
+
+class StatisticsMedalTests(unittest.TestCase):
+    def test_only_top_three_get_medals(self):
+        from bot2_app import stats_rank_medal
+        self.assertEqual(stats_rank_medal(1), "🥇")
+        self.assertEqual(stats_rank_medal(2), "🥈")
+        self.assertEqual(stats_rank_medal(3), "🥉")
+        self.assertEqual(stats_rank_medal(4), "4.")
+        self.assertEqual(stats_rank_medal(20), "20.")
