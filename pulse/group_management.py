@@ -503,7 +503,15 @@ async def send_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, page: s
                          [button("یک‌ساله","gm:plan:12")],
                          [button("بازگشت","gm:settings")],close_row()])
     elif page == "help":
-        text="𓆩 راهنما 𓆪\nبرای باز کردن پنل، کلمهٔ «پنل» را بفرستید.\nتنظیمات، لینک، آمار، پاکسازی و پیکربندی از دکمه‌های پنل در دسترس هستند.\nبرای مدیریت عضو، روی پیام او پاسخ دهید."
+        text=("𓆩 راهنمای دستورهای فارسی 𓆪\n"
+              "پنل — بازکردن پنل مدیریت | تنظیمات — تنظیمات گروه | امنیت — تنظیمات امنیتی\n"
+              "مدیران — فهرست مدیران | مدیریت — ابزارهای مدیریت | آمار — آمار گروه\n"
+              "اخطار — با ریپلای روی پیام عضو | سکوت ۱۰ — سکوت ۱۰ دقیقه‌ای با ریپلای\n"
+              "رفع سکوت — با ریپلای | بن — مسدودسازی با ریپلای | اخراج — اخراج با ریپلای\n"
+              "رفع مسدودی شناسه — رفع مسدودی عضو | حذف — حذف پیامِ ریپلای‌شده\n"
+              "قفل لینک / باز کردن لینک | قفل فوروارد / باز کردن فوروارد\n"
+              "پاکسازی — ابزار پاکسازی | لینک — لینک دعوت | اشتراک — وضعیت اشتراک\n"
+              "برای اجرای فرمان‌های مدیریتی باید مدیر گروه باشید و ربات دسترسی لازم را داشته باشد.")
         markup=keyboard([[button("بازگشت","gm:home")],close_row()])
     elif page == "support":
         text="𓆩 پشتیبانی PULSE 𓆪\nبرای درخواست اشتراک یا گزارش مشکل با مالک ربات تماس بگیرید."
@@ -733,6 +741,9 @@ async def moderation_and_text_handler(update: Update, context: ContextTypes.DEFA
         return
     path=context.application.bot_data["bot2_management_db"]
     raw=(msg.text or "").strip()
+    # Normalize Arabic/Persian keyboard variants and whitespace once for every shortcut.
+    raw = raw.translate(str.maketrans({"ي":"ی", "ك":"ک"}))
+    raw = re.sub(r"\s+", " ", raw.replace("\u200c", " ")).strip()
     if raw == "نصب":
         if user.id != OWNER_ID:
             await msg.reply_text("نصب ربات در گروه فقط توسط مالک ربات انجام می‌شود.")
@@ -750,9 +761,7 @@ async def moderation_and_text_handler(update: Update, context: ContextTypes.DEFA
             await msg.reply_text(random.choice(BOT_CALL_RESPONSES))
             return
         # Persian text shortcuts for PULSE (ordinary group messages).
-        # Normalize Arabic Yeh/Kaf and half-spaces so common keyboard variants work.
-        shortcut = raw.translate(str.maketrans({"ي":"ی", "ك":"ک"}))
-        shortcut = re.sub(r"\s+", " ", shortcut.replace("\u200c", " ")).strip()
+        shortcut = raw
         if shortcut in ("پنل", "پنل مدیریت"):
             if await permitted(context,path,chat.id,user.id,"manage"):
                 await send_panel(update,context,"home")
@@ -866,6 +875,57 @@ async def moderation_and_text_handler(update: Update, context: ContextTypes.DEFA
         if raw=="اشتراک":
             if await permitted(context,path,chat.id,user.id,"settings"):
                 await send_panel(update,context,"subscription")
+            return
+        if raw in ("رفع سکوت", "لغو سکوت", "آزاد کردن") and msg.reply_to_message and msg.reply_to_message.from_user:
+            if await permitted(context,path,chat.id,user.id,"moderate"):
+                target=msg.reply_to_message.from_user
+                try:
+                    await context.bot.restrict_chat_member(chat.id,target.id,
+                        permissions=ChatPermissions(can_send_messages=True,can_send_audios=True,
+                            can_send_documents=True,can_send_photos=True,can_send_videos=True,
+                            can_send_video_notes=True,can_send_voice_notes=True,can_send_polls=True,
+                            can_send_other_messages=True,can_add_web_page_previews=True))
+                    await msg.reply_text(f"محدودیت {target.full_name} برداشته شد.")
+                    log_action(path,chat.id,user.id,"unmute",target.id)
+                except TelegramError:
+                    await msg.reply_text("رفع سکوت انجام نشد؛ دسترسی ربات را بررسی کنید.")
+            return
+        if raw in ("بن", "مسدود", "مسدودسازی", "اخراج", "کیک") or raw.startswith(("بن ", "مسدود ", "اخراج ", "کیک ")):
+            if await permitted(context,path,chat.id,user.id,"moderate"):
+                target=msg.reply_to_message.from_user if msg.reply_to_message else None
+                if not target:
+                    query=raw.split(maxsplit=1)[1] if " " in raw else ""
+                    target=await resolve_user(path,chat.id,query)
+                if not target:
+                    await msg.reply_text("برای این کار روی پیام کاربر ریپلای کنید یا شناسه/نام کاربری ثبت‌شده‌اش را بنویسید.")
+                elif target.id in (user.id,OWNER_ID) or target.is_bot:
+                    await msg.reply_text("این کاربر قابل مدیریت نیست.")
+                else:
+                    try:
+                        is_kick = raw.startswith(("اخراج", "کیک"))
+                        await context.bot.ban_chat_member(chat.id,target.id)
+                        if is_kick:
+                            await context.bot.unban_chat_member(chat.id,target.id,only_if_banned=True)
+                        action = "kick" if is_kick else "ban"
+                        log_action(path,chat.id,user.id,action,target.id)
+                        await msg.reply_text("کاربر از گروه اخراج شد." if is_kick else "کاربر مسدود شد.")
+                    except TelegramError:
+                        await msg.reply_text("عملیات انجام نشد؛ دسترسی مسدودکردن اعضا را بررسی کنید.")
+            return
+        if raw.startswith(("رفع مسدودی", "رفع بن")):
+            if not await permitted(context,path,chat.id,user.id,"moderate"):
+                return
+            query=raw.split(maxsplit=1)[1] if " " in raw else ""
+            target=await resolve_user(path,chat.id,query)
+            if not target:
+                await msg.reply_text("برای رفع مسدودی، شناسه عددی یا نام کاربری ثبت‌شده را بعد از دستور بنویسید.")
+            else:
+                try:
+                    await context.bot.unban_chat_member(chat.id,target.id,only_if_banned=True)
+                    log_action(path,chat.id,user.id,"unban",target.id)
+                    await msg.reply_text("مسدودی کاربر برداشته شد.")
+                except TelegramError:
+                    await msg.reply_text("رفع مسدودی انجام نشد؛ شناسه و دسترسی ربات را بررسی کنید.")
             return
     if user.is_bot or await is_admin(context,chat.id,user.id):
         return
@@ -1218,10 +1278,6 @@ def register_management_handlers(app: Application, db_path: str) -> None:
     app.bot_data["bot2_management_db"]=db_path
     # This group runs before the older fallback handlers in bot2_app.py.
     app.add_handler(CommandHandler("panel",group_panel_command),group=-1)
-    app.add_handler(MessageHandler(
-        filters.ChatType.GROUPS & filters.Regex(re.compile(r"^\s*پنل\s*$")),
-        group_panel_text_command
-    ), group=-1)
     app.add_handler(CommandHandler("mute",group_mute_command),group=-1)
     app.add_handler(MessageHandler(filters.ChatType.GROUPS & filters.ALL & ~filters.StatusUpdate.ALL,
                                    moderation_and_text_handler),group=-3)
