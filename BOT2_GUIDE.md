@@ -56,3 +56,12 @@ Owner-only commands:
 - Group statistics count messages processed and moderation deletions since the local database was created.
 - AI is not used for ordinary member conversations or the fast moderation path.
 - The SQLite database is local to the service unless a persistent Railway Volume is mounted.
+
+
+## Group activity statistics
+
+- Send `آمار` or `/report` in the group as an administrator to open the statistics panel.
+- The panel includes today, yesterday, the last seven days, all recorded activity, administrator activity, member activity, and the top 20 active members.
+- Names in rankings are clickable Telegram profile links. Lists are paginated in groups of ten; the weekly view shows message counts by weekday.
+- Per-member statistics begin accumulating after this version is deployed. Earlier messages cannot be reconstructed by the bot.
+- The default reporting timezone is `Asia/Tehran`. Set the Railway variable `BOT_STATS_TIMEZONE` to an IANA timezone (for example `Europe/Helsinki`) if the group uses another timezone.

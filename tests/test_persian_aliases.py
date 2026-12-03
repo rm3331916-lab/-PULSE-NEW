@@ -84,3 +84,36 @@ class FancyButtonLabelTests(unittest.TestCase):
     def test_truth_dare_button_label_style(self):
         from pulse.games.truth_dare import fancy_button_label
         self.assertEqual(fancy_button_label("شروع بازی"), "『𓆩 شروع بازی 𓆪』")
+
+
+class GroupStatisticsTests(unittest.TestCase):
+    def test_stats_alias(self):
+        from bot2_app import resolve_text_alias
+        self.assertEqual(resolve_text_alias("آمار"), ("report", []))
+        self.assertEqual(resolve_text_alias("آمار گروه"), ("report", []))
+
+    def test_stats_date_ranges(self):
+        from datetime import date
+        from bot2_app import stats_date_range, stats_today
+        today = stats_today()
+        self.assertEqual(stats_date_range("today"), (today.isoformat(), today.isoformat()))
+        self.assertEqual(stats_date_range("yesterday")[0], (today - __import__("datetime").timedelta(days=1)).isoformat())
+        start, end = stats_date_range("weekly")
+        self.assertEqual((date.fromisoformat(end) - date.fromisoformat(start)).days, 6)
+
+    def test_stats_keyboard_has_all_views_and_close(self):
+        from bot2_app import stats_keyboard
+        callbacks = [button.callback_data for row in stats_keyboard("home").inline_keyboard for button in row]
+        for callback in ("stats:view:today:0", "stats:view:yesterday:0",
+                         "stats:view:weekly:0", "stats:view:all:0",
+                         "stats:view:admins:0", "stats:view:members:0",
+                         "stats:view:top:0", "panel:close"):
+            self.assertIn(callback, callbacks)
+
+    def test_stats_pages_have_navigation_and_back(self):
+        from bot2_app import stats_keyboard
+        callbacks = [button.callback_data for row in stats_keyboard("top", 0).inline_keyboard for button in row]
+        self.assertIn("stats:view:top:1", callbacks)
+        self.assertIn("stats:home", callbacks)
+        callbacks2 = [button.callback_data for row in stats_keyboard("top", 1).inline_keyboard for button in row]
+        self.assertIn("stats:view:top:0", callbacks2)

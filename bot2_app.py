@@ -13,6 +13,7 @@ from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
+from zoneinfo import ZoneInfo
 
 from telegram import (
     Update, InlineKeyboardButton, InlineKeyboardMarkup, BotCommand, MessageEntity,
@@ -35,6 +36,12 @@ USER_ACTIVITY: dict[tuple[int, int], deque[float]] = defaultdict(deque)
 ADMIN_CACHE: dict[int, tuple[float, set[int]]] = {}
 REPEAT_ACTIVITY: dict[tuple[int, int], deque[str]] = defaultdict(deque)
 WELCOME_DEFAULT = "به گروه خوش آمدید، {name}."
+STATS_TIMEZONE_NAME = os.getenv("BOT_STATS_TIMEZONE", "Asia/Tehran")
+try:
+    STATS_TIMEZONE = ZoneInfo(STATS_TIMEZONE_NAME)
+except Exception:
+    STATS_TIMEZONE = timezone.utc
+WEEKDAY_FA = ["دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشنبه", "جمعه", "شنبه", "یکشنبه"]
 
 # Plain Persian text aliases are supported in groups alongside the existing /commands.
 PERSIAN_COMMAND_ALIASES = {
@@ -47,6 +54,7 @@ PERSIAN_COMMAND_ALIASES = {
     "حذف فیلتر": "unfilter", "قفل": "lock", "گزارش": "report",
     "اشتراک": "subscription", "اتصال": "ping", "شناسه": "id",
     "شناسه گروه": "id", "حذف اخطار": "clearwarn", "لغو اخطار": "clearwarn", "پاک کردن اخطار": "clearwarn",
+    "آمار": "report", "آمار گروه": "report",
 }
 
 def fancy_button_label(text: str) -> str:
@@ -114,6 +122,14 @@ def init_db() -> None:
             chat_id INTEGER PRIMARY KEY, messages INTEGER NOT NULL DEFAULT 0,
             deleted INTEGER NOT NULL DEFAULT 0, last_seen TEXT
         );
+        CREATE TABLE IF NOT EXISTS daily_user_activity(
+            chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
+            activity_date TEXT NOT NULL, messages INTEGER NOT NULL DEFAULT 0,
+            username TEXT, full_name TEXT NOT NULL DEFAULT '', last_seen TEXT,
+            PRIMARY KEY(chat_id,user_id,activity_date)
+        );
+        CREATE INDEX IF NOT EXISTS idx_daily_activity_date
+            ON daily_user_activity(chat_id,activity_date);
         """)
         c.commit()
 
@@ -260,6 +276,156 @@ async def owner_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     await show_panel(update, context, "owner")
 async def support_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await show_panel(update, context, "support")
+
+def stats_today():
+    return datetime.now(STATS_TIMEZONE).date()
+
+def stats_date_range(view: str):
+    today = stats_today()
+    if view == "yesterday":
+        day = today - timedelta(days=1)
+        return day.isoformat(), day.isoformat()
+    if view == "weekly":
+        return (today - timedelta(days=6)).isoformat(), today.isoformat()
+    if view == "today":
+        return today.isoformat(), today.isoformat()
+    if view in ("admins", "members", "top"):
+        return today.isoformat(), today.isoformat()
+    return None, None
+
+def stats_keyboard(view: str = "home", page: int = 0) -> InlineKeyboardMarkup:
+    if view == "home":
+        rows = [
+            [InlineKeyboardButton(fancy_button_label("آمار امروز"), callback_data="stats:view:today:0"),
+             InlineKeyboardButton(fancy_button_label("آمار دیروز"), callback_data="stats:view:yesterday:0")],
+            [InlineKeyboardButton(fancy_button_label("آمار هفتگی"), callback_data="stats:view:weekly:0"),
+             InlineKeyboardButton(fancy_button_label("آمار کل"), callback_data="stats:view:all:0")],
+            [InlineKeyboardButton(fancy_button_label("آمار مدیران"), callback_data="stats:view:admins:0"),
+             InlineKeyboardButton(fancy_button_label("آمار اعضا"), callback_data="stats:view:members:0")],
+            [InlineKeyboardButton(fancy_button_label("۲۰ عضو برتر"), callback_data="stats:view:top:0")],
+        ]
+        return panel_footer(rows, back="panel:home")
+    rows = []
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton(fancy_button_label("صفحه قبل"), callback_data=f"stats:view:{view}:{page-1}"))
+    if page < 1:
+        nav.append(InlineKeyboardButton(fancy_button_label("صفحه بعد"), callback_data=f"stats:view:{view}:{page+1}"))
+    if nav: rows.append(nav)
+    return panel_footer(rows, back="stats:home")
+
+async def render_stats(chat_id: int, actor, context: ContextTypes.DEFAULT_TYPE,
+                       view: str = "home", page: int = 0):
+    today = stats_today()
+    start, end = stats_date_range(view)
+    admin_ids = set()
+    if view in ("admins", "members"):
+        try:
+            admin_ids = {m.user.id for m in await context.bot.get_chat_administrators(chat_id)}
+        except TelegramError:
+            admin_ids = set()
+    if view in ("admins", "members") and not admin_ids:
+        admin_filter_empty = True
+    else:
+        admin_filter_empty = False
+    where = ["chat_id=?"]
+    params = [chat_id]
+    if start:
+        where.append("activity_date>=?"); params.append(start)
+    if end:
+        where.append("activity_date<=?"); params.append(end)
+    if view == "admins" and admin_ids:
+        where.append("user_id IN (" + ",".join("?" for _ in admin_ids) + ")")
+        params.extend(sorted(admin_ids))
+    elif view == "members" and admin_ids:
+        where.append("user_id NOT IN (" + ",".join("?" for _ in admin_ids) + ")")
+        params.extend(sorted(admin_ids))
+    clause = " AND ".join(where)
+    with db() as c:
+        summary = c.execute(
+            f"SELECT COALESCE(SUM(messages),0) AS messages, COUNT(DISTINCT user_id) AS users "
+            f"FROM daily_user_activity WHERE {clause}", params).fetchone()
+        rows = c.execute(
+            f"SELECT user_id,username,full_name,SUM(messages) AS messages "
+            f"FROM daily_user_activity WHERE {clause} "
+            f"GROUP BY user_id,username,full_name ORDER BY messages DESC,user_id LIMIT 10 OFFSET ?",
+            [*params, max(0,page)*10]).fetchall()
+        top3 = c.execute(
+            f"SELECT user_id,username,full_name,SUM(messages) AS messages "
+            f"FROM daily_user_activity WHERE {clause} "
+            f"GROUP BY user_id,username,full_name ORDER BY messages DESC,user_id LIMIT 3",
+            params).fetchall()
+        weekdays = []
+        weekly_user_days = []
+        if view == "weekly":
+            day_rows = c.execute(
+                f"SELECT activity_date,SUM(messages) AS messages FROM daily_user_activity "
+                f"WHERE {clause} GROUP BY activity_date ORDER BY activity_date", params).fetchall()
+            weekdays = [(datetime.fromisoformat(r["activity_date"]).weekday(),r["messages"]) for r in day_rows]
+            weekly_user_days = c.execute(
+                f"SELECT user_id,activity_date,SUM(messages) AS messages FROM daily_user_activity "
+                f"WHERE {clause} GROUP BY user_id,activity_date", params).fetchall()
+        if view == "home":
+            day = today.isoformat()
+            summary = c.execute(
+                "SELECT COALESCE(SUM(messages),0) AS messages,COUNT(DISTINCT user_id) AS users "
+                "FROM daily_user_activity WHERE chat_id=? AND activity_date=?",
+                (chat_id,day)).fetchone()
+            top3 = c.execute(
+                "SELECT user_id,username,full_name,SUM(messages) AS messages FROM daily_user_activity "
+                "WHERE chat_id=? AND activity_date=? GROUP BY user_id,username,full_name "
+                "ORDER BY messages DESC LIMIT 3",(chat_id,day)).fetchall()
+            total = c.execute("SELECT COALESCE(SUM(messages),0) FROM daily_user_activity WHERE chat_id=?",(chat_id,)).fetchone()[0]
+    actor_name = html.escape(actor.full_name or "مدیر")
+    actor_line = f'درخواست توسط: <a href="tg://user?id={actor.id}">{actor_name}</a>'
+    date_label = today.strftime("%Y/%m/%d")
+    if view == "home":
+        body = (f"<b>『𓆩 آمار گروه 𓆪』</b>\n{actor_line}\n\n"
+                f"تاریخ: {date_label}\nپیام‌های امروز: <b>{summary['messages']}</b>\n"
+                f"اعضای فعال امروز: <b>{summary['users']}</b>\n"
+                f"کل پیام‌های ثبت‌شده: <b>{total}</b>\n\n<b>سه عضو برتر امروز</b>")
+        for i,r in enumerate(top3,1):
+            name = html.escape(r["full_name"] or r["username"] or str(r["user_id"]))
+            body += f'\n{i}. <a href="tg://user?id={r["user_id"]}">{name}</a> — {r["messages"]} پیام'
+        if not top3: body += "\nهنوز فعالیتی ثبت نشده است."
+        return body, stats_keyboard("home"), "آمار گروه"
+    title_map = {"today":"آمار امروز","yesterday":"آمار دیروز","weekly":"آمار هفتگی",
+                 "all":"آمار کل","admins":"آمار مدیران","members":"آمار اعضا","top":"۲۰ عضو برتر"}
+    title = title_map.get(view, "آمار گروه")
+    body = f"<b>『𓆩 {title} 𓆪』</b>\n{actor_line}\n\n"
+    if admin_filter_empty:
+        body += "فهرست اعضای این بخش از تلگرام دریافت نشد؛ دوباره تلاش کن."
+    elif view == "weekly":
+        body += f"بازه: {start} تا {end}\nپیام‌ها: <b>{summary['messages']}</b> | اعضای فعال: <b>{summary['users']}</b>\n\n<b>فعالیت به تفکیک روز</b>"
+        day_map = {d:n for d,n in weekdays}
+        for day in [5,6,0,1,2,3,4]:
+            body += f"\n{WEEKDAY_FA[day]}: {day_map.get(day,0)} پیام"
+        detail_map = {}
+        for item in weekly_user_days:
+            detail_map.setdefault(item["user_id"], {})[datetime.fromisoformat(item["activity_date"]).weekday()] = item["messages"]
+        body += "\n\n<b>فعالیت هفتگی اعضا</b>"
+        if not rows:
+            body += "\nهنوز فعالیتی ثبت نشده است."
+        for rank, member_row in enumerate(rows, page*10+1):
+            name = html.escape(member_row["full_name"] or member_row["username"] or str(member_row["user_id"]))
+            day_counts = detail_map.get(member_row["user_id"], {})
+            details = "، ".join(f"{WEEKDAY_FA[d]} {count}" for d,count in sorted(day_counts.items()))
+            body += f'\n{rank}. <a href="tg://user?id={member_row["user_id"]}">{name}</a> — {member_row["messages"]} پیام'
+            if details: body += f"\n   {details}"
+    else:
+        body += f"پیام‌ها: <b>{summary['messages']}</b>\nاعضای فعال: <b>{summary['users']}</b>"
+        if start: body += f"\nبازه: {start}"
+        body += "\n\n<b>رتبه‌بندی اعضا</b>"
+        if not rows:
+            body += "\nهنوز آماری برای این بازه ثبت نشده است."
+        else:
+            for i,r in enumerate(rows, page*10+1):
+                name = html.escape(r["full_name"] or r["username"] or str(r["user_id"]))
+                username = f" (@{html.escape(r['username'])})" if r["username"] else ""
+                body += f'\n{i}. <a href="tg://user?id={r["user_id"]}">{name}</a>{username} — <b>{r["messages"]}</b> پیام'
+    return body, stats_keyboard(view,page), title
+
+
 async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section: str) -> None:
     chat = update.effective_chat
     if not chat: return
@@ -285,9 +451,7 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
         text = panel_header("اعضا و فیلترها", update)
         markup = panel_footer([[InlineKeyboardButton(fancy_button_label("نمایش فیلترها"), callback_data="do:filters")], [InlineKeyboardButton(fancy_button_label("راهنمای مدیریت اعضا"), callback_data="help:1")]])
     elif section == "stats":
-        with db() as c: row = c.execute("SELECT messages,deleted FROM activity WHERE chat_id=?", (gid,)).fetchone()
-        text = panel_header("گزارش و آمار", update) + f"\n\nپیام‌های بررسی‌شده: {row['messages'] if row else 0}\nپیام‌های حذف‌شده: {row['deleted'] if row else 0}"
-        markup = panel_footer([])
+        text, markup, _ = await render_stats(gid, update.effective_user, context, "home")
     elif section == "subscription":
         with db() as c: row = c.execute("SELECT plan,expires_at FROM subscriptions WHERE chat_id=?", (gid,)).fetchone()
         text = panel_header("اشتراک گروه", update) + f"\n\nطرح: {html.escape(row['plan'] if row else 'trial')}\nپایان: {html.escape(row['expires_at'] if row and row['expires_at'] else 'نامشخص')}"
@@ -323,6 +487,24 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         await q.edit_message_text(help_page_text(page, q.from_user), reply_markup=help_keyboard(page), parse_mode="HTML", disable_web_page_preview=True)
         return
     chat = q.message.chat if q.message else None
+    if data == "stats:home" or data.startswith("stats:view:"):
+        if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+            return
+        member = await context.bot.get_chat_member(chat.id, q.from_user.id)
+        if member.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER) and not is_owner(q.from_user.id):
+            return
+        if data == "stats:home":
+            view, page = "home", 0
+        else:
+            parts = data.split(":")
+            view = parts[2] if len(parts) > 2 else "home"
+            try: page = max(0,min(int(parts[3]),1)) if len(parts)>3 else 0
+            except ValueError: page = 0
+            if view not in ("today","yesterday","weekly","all","admins","members","top"):
+                view, page = "home", 0
+        body, markup, _ = await render_stats(chat.id, q.from_user, context, view, page)
+        await q.edit_message_text(body, reply_markup=markup, parse_mode="HTML", disable_web_page_preview=True)
+        return
     if data.startswith("panel:"):
         section = data.split(":",1)[1]
         if chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
@@ -612,7 +794,7 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
     msg, chat, user = update.effective_message, update.effective_chat, update.effective_user
     if not msg or not chat or not user or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
         return
-    if user.is_bot or is_owner(user.id):
+    if user.is_bot:
         return
     ensure_group(chat.id, chat.title or "")
     with db() as c:
@@ -621,9 +803,19 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
                   (chat.id,user.id,user.username,user.full_name or ""))
         c.commit()
     s = settings(chat.id)
+    now_utc = datetime.now(timezone.utc)
+    local_day = now_utc.astimezone(STATS_TIMEZONE).date().isoformat()
     with db() as c:
         c.execute("UPDATE activity SET messages=messages+1,last_seen=? WHERE chat_id=?",
-                  (datetime.now(timezone.utc).isoformat(),chat.id)); c.commit()
+                  (now_utc.isoformat(),chat.id))
+        c.execute(
+            "INSERT INTO daily_user_activity(chat_id,user_id,activity_date,messages,username,full_name,last_seen) "
+            "VALUES(?,?,?,1,?,?,?) ON CONFLICT(chat_id,user_id,activity_date) DO UPDATE SET "
+            "messages=messages+1,username=excluded.username,full_name=excluded.full_name,last_seen=excluded.last_seen",
+            (chat.id,user.id,local_day,user.username,user.full_name or "",now_utc.isoformat()))
+        c.commit()
+    if is_owner(user.id):
+        return
     # Cache the admin roster so normal messages do not each trigger a Telegram API call.
     # If the roster cannot be refreshed, fail safe and do not moderate this message.
     try:
