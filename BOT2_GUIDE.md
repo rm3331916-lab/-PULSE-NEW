@@ -36,6 +36,7 @@ For durable settings and subscription records across replacement of the service 
 - \`/truthdare\`, \`/voicetest\`, \`/voicestop\`
 
 Persian plain-text aliases include \`پنل\`, \`راهنما\`, \`تنظیمات\`, \`امنیت\`, \`مدیران\`, \`اخطار\`, \`سکوت\`, \`رفع سکوت\`, \`مسدودسازی\`, \`رفع مسدودی\`, \`اخراج\`, \`خوشامدگویی\`, \`فیلتر\`, \`فیلترها\`, \`حذف فیلتر\`, \`قفل\`, \`گزارش\`, \`اشتراک\`, \`پشتیبانی\`, and \`شناسه\`.
+- Channel membership is checked for group-management commands used by admins. Game, voice, help, ping, and basic ID commands are not blocked by that management gate; ordinary members are not required to join the channel.
 
 Owner-only commands:
 - \`/owner\`
