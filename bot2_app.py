@@ -49,6 +49,10 @@ PERSIAN_COMMAND_ALIASES = {
     "شناسه گروه": "id", "حذف اخطار": "clearwarn", "لغو اخطار": "clearwarn", "پاک کردن اخطار": "clearwarn",
 }
 
+def fancy_button_label(text: str) -> str:
+    """Apply PULSE decorative typography to Telegram inline-button labels."""
+    return f"『𓆩 {text} 𓆪』"
+
 def normalize_text_command(value: str) -> str:
     """Normalize common Arabic/Persian keyboard variants and whitespace."""
     value = value.replace("ي", "ی").replace("ك", "ک")
@@ -177,19 +181,19 @@ def panel_header(title: str, update: Update, hint: str = "") -> str:
 def panel_footer(rows: list[list[InlineKeyboardButton]], back: str | None = "panel:home") -> InlineKeyboardMarkup:
     nav = []
     if back:
-        nav.append(InlineKeyboardButton("بازگشت", callback_data=back))
-    nav.append(InlineKeyboardButton("بستن", callback_data="panel:close"))
+        nav.append(InlineKeyboardButton(fancy_button_label("بازگشت"), callback_data=back))
+    nav.append(InlineKeyboardButton(fancy_button_label("بستن"), callback_data="panel:close"))
     rows.append(nav)
     return InlineKeyboardMarkup(rows)
 def main_keyboard(owner: bool = False) -> InlineKeyboardMarkup:
     rows = [
-        [InlineKeyboardButton("مدیریت گروه", callback_data="panel:group"), InlineKeyboardButton("تنظیمات", callback_data="panel:settings")],
-        [InlineKeyboardButton("امنیت و ضداسپم", callback_data="panel:security"), InlineKeyboardButton("مدیران و دسترسی‌ها", callback_data="panel:admins")],
-        [InlineKeyboardButton("اعضا و فیلترها", callback_data="panel:members"), InlineKeyboardButton("گزارش و آمار", callback_data="panel:stats")],
-        [InlineKeyboardButton("اشتراک", callback_data="panel:subscription"), InlineKeyboardButton("پشتیبانی", callback_data="panel:support")],
+        [InlineKeyboardButton(fancy_button_label("مدیریت گروه"), callback_data="panel:group"), InlineKeyboardButton(fancy_button_label("تنظیمات"), callback_data="panel:settings")],
+        [InlineKeyboardButton(fancy_button_label("امنیت و ضداسپم"), callback_data="panel:security"), InlineKeyboardButton(fancy_button_label("مدیران و دسترسی‌ها"), callback_data="panel:admins")],
+        [InlineKeyboardButton(fancy_button_label("اعضا و فیلترها"), callback_data="panel:members"), InlineKeyboardButton(fancy_button_label("گزارش و آمار"), callback_data="panel:stats")],
+        [InlineKeyboardButton(fancy_button_label("اشتراک"), callback_data="panel:subscription"), InlineKeyboardButton(fancy_button_label("پشتیبانی"), callback_data="panel:support")],
     ]
     if owner:
-        rows.insert(0, [InlineKeyboardButton("پنل مالک ربات", callback_data="panel:owner")])
+        rows.insert(0, [InlineKeyboardButton(fancy_button_label("پنل مالک ربات"), callback_data="panel:owner")])
     return panel_footer(rows, back=None)
 def toggle(v: int) -> str:
     return "روشن" if v else "خاموش"
@@ -212,11 +216,11 @@ HELP_PAGES = [
 def help_keyboard(page: int) -> InlineKeyboardMarkup:
     row = []
     if page > 0:
-        row.append(InlineKeyboardButton("قبلی", callback_data=f"help:{page - 1}"))
+        row.append(InlineKeyboardButton(fancy_button_label("قبلی"), callback_data=f"help:{page - 1}"))
     if page < len(HELP_PAGES) - 1:
-        row.append(InlineKeyboardButton("بعدی", callback_data=f"help:{page + 1}"))
+        row.append(InlineKeyboardButton(fancy_button_label("بعدی"), callback_data=f"help:{page + 1}"))
     rows = [row] if row else []
-    rows.append([InlineKeyboardButton("بستن", callback_data="help:close")])
+    rows.append([InlineKeyboardButton(fancy_button_label("بستن"), callback_data="help:close")])
     return InlineKeyboardMarkup(rows)
 def help_page_text(page: int, user) -> str:
     title, body = HELP_PAGES[page]
@@ -267,19 +271,19 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
         markup = main_keyboard(owner)
     elif section == "group":
         text = panel_header("مدیریت گروه", update)
-        markup = panel_footer([[InlineKeyboardButton("تنظیمات گروه", callback_data="panel:settings"), InlineKeyboardButton("امنیت و ضداسپم", callback_data="panel:security")], [InlineKeyboardButton("مدیران و دسترسی‌ها", callback_data="panel:admins"), InlineKeyboardButton("اعضا و فیلترها", callback_data="panel:members")], [InlineKeyboardButton("گزارش و آمار", callback_data="panel:stats")]])
+        markup = panel_footer([[InlineKeyboardButton(fancy_button_label("تنظیمات گروه"), callback_data="panel:settings"), InlineKeyboardButton(fancy_button_label("امنیت و ضداسپم"), callback_data="panel:security")], [InlineKeyboardButton(fancy_button_label("مدیران و دسترسی‌ها"), callback_data="panel:admins"), InlineKeyboardButton(fancy_button_label("اعضا و فیلترها"), callback_data="panel:members")], [InlineKeyboardButton(fancy_button_label("گزارش و آمار"), callback_data="panel:stats")]])
     elif section == "settings":
         text = panel_header("تنظیمات گروه", update)
-        markup = panel_footer([[InlineKeyboardButton(f"خوشامدگویی: {toggle(s.get('welcome',1))}", callback_data="toggle:welcome:settings"), InlineKeyboardButton(f"ضداسپم: {toggle(s.get('anti_spam',1))}", callback_data="toggle:anti_spam:settings")], [InlineKeyboardButton(f"ضدسیل: {toggle(s.get('anti_flood',1))}", callback_data="toggle:anti_flood:settings"), InlineKeyboardButton(f"قفل لینک: {toggle(s.get('lock_links',0))}", callback_data="toggle:lock_links:settings")], [InlineKeyboardButton(f"قفل فوروارد: {toggle(s.get('lock_forward',0))}", callback_data="toggle:lock_forward:settings")]])
+        markup = panel_footer([[InlineKeyboardButton(fancy_button_label(f"خوشامدگویی: {toggle(s.get('welcome',1))}"), callback_data="toggle:welcome:settings"), InlineKeyboardButton(fancy_button_label(f"ضداسپم: {toggle(s.get('anti_spam',1))}"), callback_data="toggle:anti_spam:settings")], [InlineKeyboardButton(fancy_button_label(f"ضدسیل: {toggle(s.get('anti_flood',1))}"), callback_data="toggle:anti_flood:settings"), InlineKeyboardButton(fancy_button_label(f"قفل لینک: {toggle(s.get('lock_links',0))}"), callback_data="toggle:lock_links:settings")], [InlineKeyboardButton(fancy_button_label(f"قفل فوروارد: {toggle(s.get('lock_forward',0))}"), callback_data="toggle:lock_forward:settings")]])
     elif section == "security":
         text = panel_header("امنیت و ضداسپم", update)
-        markup = panel_footer([[InlineKeyboardButton(f"ضداسپم: {toggle(s.get('anti_spam',1))}", callback_data="toggle:anti_spam:security"), InlineKeyboardButton(f"ضدسیل: {toggle(s.get('anti_flood',1))}", callback_data="toggle:anti_flood:security")], [InlineKeyboardButton(f"قفل لینک: {toggle(s.get('lock_links',0))}", callback_data="toggle:lock_links:security"), InlineKeyboardButton(f"قفل فوروارد: {toggle(s.get('lock_forward',0))}", callback_data="toggle:lock_forward:security")]])
+        markup = panel_footer([[InlineKeyboardButton(fancy_button_label(f"ضداسپم: {toggle(s.get('anti_spam',1))}"), callback_data="toggle:anti_spam:security"), InlineKeyboardButton(fancy_button_label(f"ضدسیل: {toggle(s.get('anti_flood',1))}"), callback_data="toggle:anti_flood:security")], [InlineKeyboardButton(fancy_button_label(f"قفل لینک: {toggle(s.get('lock_links',0))}"), callback_data="toggle:lock_links:security"), InlineKeyboardButton(fancy_button_label(f"قفل فوروارد: {toggle(s.get('lock_forward',0))}"), callback_data="toggle:lock_forward:security")]])
     elif section == "admins":
         text = panel_header("مدیران و دسترسی‌ها", update)
-        markup = panel_footer([[InlineKeyboardButton("نمایش مدیران", callback_data="do:admins")], [InlineKeyboardButton("راهنمای دسترسی ربات", callback_data="do:permissions")]])
+        markup = panel_footer([[InlineKeyboardButton(fancy_button_label("نمایش مدیران"), callback_data="do:admins")], [InlineKeyboardButton(fancy_button_label("راهنمای دسترسی ربات"), callback_data="do:permissions")]])
     elif section == "members":
         text = panel_header("اعضا و فیلترها", update)
-        markup = panel_footer([[InlineKeyboardButton("نمایش فیلترها", callback_data="do:filters")], [InlineKeyboardButton("راهنمای مدیریت اعضا", callback_data="help:1")]])
+        markup = panel_footer([[InlineKeyboardButton(fancy_button_label("نمایش فیلترها"), callback_data="do:filters")], [InlineKeyboardButton(fancy_button_label("راهنمای مدیریت اعضا"), callback_data="help:1")]])
     elif section == "stats":
         with db() as c: row = c.execute("SELECT messages,deleted FROM activity WHERE chat_id=?", (gid,)).fetchone()
         text = panel_header("گزارش و آمار", update) + f"\n\nپیام‌های بررسی‌شده: {row['messages'] if row else 0}\nپیام‌های حذف‌شده: {row['deleted'] if row else 0}"
@@ -287,16 +291,16 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
     elif section == "subscription":
         with db() as c: row = c.execute("SELECT plan,expires_at FROM subscriptions WHERE chat_id=?", (gid,)).fetchone()
         text = panel_header("اشتراک گروه", update) + f"\n\nطرح: {html.escape(row['plan'] if row else 'trial')}\nپایان: {html.escape(row['expires_at'] if row and row['expires_at'] else 'نامشخص')}"
-        markup = panel_footer([[InlineKeyboardButton("درخواست اشتراک", callback_data="panel:support")]])
+        markup = panel_footer([[InlineKeyboardButton(fancy_button_label("درخواست اشتراک"), callback_data="panel:support")]])
     elif section == "support":
         text = panel_header("پشتیبانی PULSE", update, "برای پیگیری، شناسه گروه و شرح مشکل را برای مالک ارسال کن.")
-        markup = panel_footer([[InlineKeyboardButton("ارتباط با مالک ربات", url=f"tg://user?id={OWNER_ID}")]])
+        markup = panel_footer([[InlineKeyboardButton(fancy_button_label("ارتباط با مالک ربات"), url=f"tg://user?id={OWNER_ID}")]])
     elif section == "owner":
         if not owner: text, markup = panel_header("دسترسی غیرمجاز", update), panel_footer([])
         else:
             with db() as c: count = c.execute("SELECT COUNT(*) FROM group_settings").fetchone()[0]
             text = panel_header("پنل مالک PULSE", update) + f"\n\nگروه‌های ثبت‌شده: {count}"
-            markup = panel_footer([[InlineKeyboardButton("گزارش گروه‌ها", callback_data="do:groups")]])
+            markup = panel_footer([[InlineKeyboardButton(fancy_button_label("گزارش گروه‌ها"), callback_data="do:groups")]])
     else: text, markup = panel_header("بخش پیدا نشد", update), panel_footer([])
     if update.callback_query:
         await update.callback_query.edit_message_text(text, reply_markup=markup, parse_mode="HTML", disable_web_page_preview=True)

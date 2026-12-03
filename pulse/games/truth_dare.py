@@ -34,49 +34,53 @@ QUESTIONS["mixed"] = {kind: sum((QUESTIONS[m][kind] for m in ("ordinary","positi
 GAMES: dict[int, dict] = {}
 
 
+def fancy_button_label(text: str) -> str:
+    """Apply PULSE decorative typography to Telegram inline-button labels."""
+    return f"『𓆩 {text} 𓆪』"
+
 def _setup_keyboard():
     return InlineKeyboardMarkup([
-      [InlineKeyboardButton("معمولی", callback_data="td:m:ordinary"), InlineKeyboardButton("مثبت", callback_data="td:m:positive")],
-      [InlineKeyboardButton("منفی", callback_data="td:m:negative"), InlineKeyboardButton("ترکیبی", callback_data="td:m:mixed")],
-      [InlineKeyboardButton("لغو", callback_data="td:cancel")]
+      [InlineKeyboardButton(fancy_button_label("معمولی"), callback_data="td:m:ordinary"), InlineKeyboardButton(fancy_button_label("مثبت"), callback_data="td:m:positive")],
+      [InlineKeyboardButton(fancy_button_label("منفی"), callback_data="td:m:negative"), InlineKeyboardButton(fancy_button_label("ترکیبی"), callback_data="td:m:mixed")],
+      [InlineKeyboardButton(fancy_button_label("لغو"), callback_data="td:cancel")]
     ])
 
 
 def _count_keyboard():
     return InlineKeyboardMarkup([
-      [InlineKeyboardButton("۵ سؤال", callback_data="td:c:5"), InlineKeyboardButton("۱۰ سؤال", callback_data="td:c:10")],
-      [InlineKeyboardButton("۱۵ سؤال", callback_data="td:c:15"), InlineKeyboardButton("۲۰ سؤال", callback_data="td:c:20")],
-      [InlineKeyboardButton("بازگشت", callback_data="td:back:m")]
+      [InlineKeyboardButton(fancy_button_label("۵ سؤال"), callback_data="td:c:5"), InlineKeyboardButton(fancy_button_label("۱۰ سؤال"), callback_data="td:c:10")],
+      [InlineKeyboardButton(fancy_button_label("۱۵ سؤال"), callback_data="td:c:15"), InlineKeyboardButton(fancy_button_label("۲۰ سؤال"), callback_data="td:c:20")],
+      [InlineKeyboardButton(fancy_button_label("بازگشت"), callback_data="td:back:m")]
     ])
 
 
 def _delivery_keyboard():
     return InlineKeyboardMarkup([
-      [InlineKeyboardButton("📩 خصوصی", callback_data="td:d:private"), InlineKeyboardButton("👥 داخل گروه", callback_data="td:d:group")],
-      [InlineKeyboardButton("بازگشت", callback_data="td:back:c")]
+      [InlineKeyboardButton(fancy_button_label("📩 خصوصی"), callback_data="td:d:private"), InlineKeyboardButton(fancy_button_label("👥 داخل گروه"), callback_data="td:d:group")],
+      [InlineKeyboardButton(fancy_button_label("بازگشت"), callback_data="td:back:c")]
     ])
 
 
 def _lobby_keyboard():
     return InlineKeyboardMarkup([
-      [InlineKeyboardButton("➕ پیوستن", callback_data="td:join"), InlineKeyboardButton("➖ خروج", callback_data="td:leave")],
-      [InlineKeyboardButton("▶️ شروع بازی", callback_data="td:start"), InlineKeyboardButton("❌ لغو بازی", callback_data="td:cancel")]
+      [InlineKeyboardButton(fancy_button_label("➕ پیوستن"), callback_data="td:join"), InlineKeyboardButton(fancy_button_label("➖ خروج"), callback_data="td:leave")],
+      [InlineKeyboardButton(fancy_button_label("▶️ شروع بازی"), callback_data="td:start"), InlineKeyboardButton(fancy_button_label("❌ لغو بازی"), callback_data="td:cancel")]
     ])
 
 
 def _turn_keyboard():
     return InlineKeyboardMarkup([
-      [InlineKeyboardButton("💬 حقیقت", callback_data="td:truth"), InlineKeyboardButton("🔥 جرأت", callback_data="td:dare")],
-      [InlineKeyboardButton("⏭ رد سؤال", callback_data="td:skip"), InlineKeyboardButton("⏭ نفر بعدی (مدیر)", callback_data="td:next")],
-      [InlineKeyboardButton("❌ لغو بازی", callback_data="td:cancel")]
+      [InlineKeyboardButton(fancy_button_label("💬 حقیقت"), callback_data="td:truth"), InlineKeyboardButton(fancy_button_label("🔥 جرأت"), callback_data="td:dare")],
+      [InlineKeyboardButton(fancy_button_label("⏭ رد سؤال"), callback_data="td:skip"), InlineKeyboardButton(fancy_button_label("⏭ نفر بعدی (مدیر)"), callback_data="td:next")],
+      [InlineKeyboardButton(fancy_button_label("❌ لغو بازی"), callback_data="td:cancel")]
     ])
 
 
 def _question_keyboard():
     return InlineKeyboardMarkup([
-      [InlineKeyboardButton("🔄 سؤال تازه", callback_data="td:new"), InlineKeyboardButton("✅ انجام شد", callback_data="td:done")],
-      [InlineKeyboardButton("⏭ رد سؤال", callback_data="td:skip"), InlineKeyboardButton("⏭ نفر بعدی (مدیر)", callback_data="td:next")],
-      [InlineKeyboardButton("❌ لغو بازی", callback_data="td:cancel")]
+      [InlineKeyboardButton(fancy_button_label("🔄 سؤال تازه"), callback_data="td:new"), InlineKeyboardButton(fancy_button_label("✅ انجام شد"), callback_data="td:done")],
+      [InlineKeyboardButton(fancy_button_label("⏭ رد سؤال"), callback_data="td:skip"), InlineKeyboardButton(fancy_button_label("⏭ نفر بعدی (مدیر)"), callback_data="td:next")],
+      [InlineKeyboardButton(fancy_button_label("❌ لغو بازی"), callback_data="td:cancel")]
     ])
 
 
