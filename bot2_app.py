@@ -1457,7 +1457,7 @@ SPAM_PATTERNS = (
 # A small conservative Persian profanity matcher; administrators can expand this list in code.
 PERSIAN_PROFANITY = ("کص", "کسکش", "کیر", "جنده", "حرومزاده", "گوه")
 def contains_persian_profanity(value: str) -> bool:
-    normalized = re.sub(r"\\s+", "", value.casefold())
+    normalized = re.sub(r"\s+", "", value.casefold())
     return any(term in normalized for term in PERSIAN_PROFANITY)
 
 async def cached_admin_ids(chat_id: int, bot) -> set[int]:
@@ -1568,7 +1568,7 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
         reason = "selfie"
     if not reason and flags.get("lock_location", 0) and (msg.location or msg.venue):
         reason = "location"
-    if not reason and text and flags.get("lock_persian", 0) and re.search(r"[\\u0600-\\u06FF]", text):
+    if not reason and text and flags.get("lock_persian", 0) and re.search(r"[\u0600-\u06FF]", text):
         reason = "persian"
     if not reason and text and flags.get("lock_english", 0) and re.search(r"[A-Za-z]", text):
         reason = "english"
