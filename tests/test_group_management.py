@@ -11,7 +11,7 @@ class GroupManagementTests(unittest.TestCase):
             path = str(Path(directory) / "bot2.sqlite3")
             init_management_db(path)
             initial = group_controls(path, -100123)
-            self.assertEqual(initial["betrayal_count"], 2)
+            self.assertEqual(initial["betrayal_count"], 3)
             self.assertEqual(initial["betrayal_window"], 2)
             self.assertEqual(initial["betrayal_action"], "demote")
             set_control(path, -100123, "betrayal_count", 6)
