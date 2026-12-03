@@ -312,8 +312,7 @@ def panel_footer(rows: list[list[InlineKeyboardButton]], back: str | None = "pan
 def main_keyboard(owner: bool = False) -> InlineKeyboardMarkup:
     # Main menu rebuilt around the requested Persian sections.
     rows = [
-        [InlineKeyboardButton(fancy_button_label("لیست ها"), callback_data="panel:lists:1"),
-         InlineKeyboardButton(fancy_button_label("DIGIANTI"), callback_data="panel:digianti")],
+        [InlineKeyboardButton(fancy_button_label("لیست ها"), callback_data="panel:lists:1")],
         [InlineKeyboardButton(fancy_button_label("تنظیمات"), callback_data="panel:settings"),
          InlineKeyboardButton(fancy_button_label("راهنما"), callback_data="panel:help")],
         [InlineKeyboardButton(fancy_button_label("پشتیبانی"), callback_data="panel:support"),
@@ -767,10 +766,6 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
                                           callback_data=f"panel:lists:{1 if page == 2 else 2}")])
         text = panel_header("لیست ها | صفحه " + str(page), update)
         markup = panel_footer(rows)
-    elif section == "digianti":
-        text = panel_header("DIGIANTI", update,
-            "این بخش هنوز به قابلیت مشخصی متصل نشده است؛ برای جلوگیری از نمایش عملکرد غیرواقعی، فعلاً فقط وضعیت را نشان می‌دهد.")
-        markup = panel_footer([])
     elif section == "speaker":
         flags = get_panel_flags(gid) if chat.type in (ChatType.GROUP, ChatType.SUPERGROUP) else {}
         nickname = s.get("bot_nickname") or "ثبت نشده"
