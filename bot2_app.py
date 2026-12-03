@@ -31,6 +31,7 @@ FLOOD_WINDOW = 8.0
 FLOOD_LIMIT = 6
 FLOOD_MUTE_MINUTES = 2
 USER_ACTIVITY: dict[tuple[int, int], deque[float]] = defaultdict(deque)
+ADMIN_CACHE: dict[int, tuple[float, set[int]]] = {}
 REPEAT_ACTIVITY: dict[tuple[int, int], deque[str]] = defaultdict(deque)
 WELCOME_DEFAULT = "به گروه خوش آمدید، {name}."
 
@@ -494,6 +495,32 @@ async def filters_command(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     await update.effective_message.reply_text("فیلترهای ثبت‌شده:\n" +
         ("\n".join(f"• {r['keyword']} → {r['response']}" for r in rows) or "فیلتری ثبت نشده است."))
 
+async def lock_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await require_admin(update, context): return
+    if len(context.args) < 2:
+        await update.effective_message.reply_text("فرمت: /lock links|forward|flood on|off")
+        return
+    target, mode = context.args[0].lower(), context.args[1].lower()
+    keys = {"links":"lock_links","forward":"lock_forward","flood":"anti_flood"}
+    if target not in keys or mode not in ("on","off","روشن","خاموش"):
+        await update.effective_message.reply_text("فرمت: /lock links|forward|flood on|off")
+        return
+    value = 0 if mode in ("off","خاموش") else 1
+    set_setting(update.effective_chat.id, keys[target], value)
+    await update.effective_message.reply_text(f"قفل {target} {toggle(value)} شد.")
+
+async def unfilter_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await require_admin(update, context): return
+    if not context.args:
+        await update.effective_message.reply_text("فرمت: /unfilter کلمه")
+        return
+    keyword = " ".join(context.args).strip().casefold()
+    with db() as c:
+        cur = c.execute("DELETE FROM filters WHERE chat_id=? AND keyword=?",
+                        (update.effective_chat.id, keyword))
+        c.commit()
+    await update.effective_message.reply_text("فیلتر حذف شد." if cur.rowcount else "این فیلتر پیدا نشد.")
+
 async def report_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not await require_admin(update, context): return
     await show_panel(update, context, "stats")
@@ -528,6 +555,16 @@ SPAM_PATTERNS = (
     re.compile(r"(?:crypto|casino|betting|giveaway|airdrop|double your money|free prize)", re.I),
 )
 
+async def cached_admin_ids(chat_id: int, bot) -> set[int]:
+    now = time.monotonic()
+    cached = ADMIN_CACHE.get(chat_id)
+    if cached and now - cached[0] < 60:
+        return cached[1]
+    admins = await bot.get_chat_administrators(chat_id)
+    ids = {m.user.id for m in admins}
+    ADMIN_CACHE[chat_id] = (now, ids)
+    return ids
+
 async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     msg, chat, user = update.effective_message, update.effective_chat, update.effective_user
     if not msg or not chat or not user or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
@@ -539,10 +576,10 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
     with db() as c:
         c.execute("UPDATE activity SET messages=messages+1,last_seen=? WHERE chat_id=?",
                   (datetime.now(timezone.utc).isoformat(),chat.id)); c.commit()
-    # Do not moderate admins. A failed membership lookup is treated conservatively.
+    # Cache the admin roster so normal messages do not each trigger a Telegram API call.
+    # If the roster cannot be refreshed, fail safe and do not moderate this message.
     try:
-        member = await context.bot.get_chat_member(chat.id, user.id)
-        if member.status in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER):
+        if user.id in await cached_admin_ids(chat.id, context.bot):
             return
     except TelegramError:
         return
@@ -622,6 +659,7 @@ async def post_init(app: Application) -> None:
         BotCommand("panel","پنل مدیریت"),
         BotCommand("settings","تنظیمات گروه"),
         BotCommand("security","امنیت و ضداسپم"),
+        BotCommand("lock","قفل لینک، فوروارد یا سیل"),
         BotCommand("admins","فهرست مدیران"),
         BotCommand("permissions","راهنمای دسترسی‌ها"),
         BotCommand("warn","ثبت اخطار با ریپلای"),
@@ -633,6 +671,7 @@ async def post_init(app: Application) -> None:
         BotCommand("welcome","تنظیم خوشامدگویی"),
         BotCommand("filter","افزودن فیلتر کلمه"),
         BotCommand("filters","فهرست فیلترها"),
+        BotCommand("unfilter","حذف فیلتر کلمه"),
         BotCommand("report","گزارش گروه"),
         BotCommand("subscription","وضعیت اشتراک"),
         BotCommand("support","ارتباط با پشتیبانی"),
@@ -654,7 +693,7 @@ def build_application(token: str) -> Application:
         ("support",support_command),("warn",warn_command),("mute",mute_command),
         ("unmute",unmute_command),("ban",ban_command),("unban",unban_command),
         ("kick",kick_command),("welcome",welcome_command),("filter",filter_command),
-        ("filters",filters_command),("report",report_command),("subscription",subscription_command),
+        ("filters",filters_command),("unfilter",unfilter_command),("lock",lock_command),("report",report_command),("subscription",subscription_command),
         ("grant",grant_command),("revoke",revoke_command),
     ]
     for name, callback in handlers:
