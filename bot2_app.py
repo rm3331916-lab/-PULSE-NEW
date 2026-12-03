@@ -217,8 +217,7 @@ async def is_channel_member(user_id: int, bot) -> bool:
 
 async def channel_join_prompt(message) -> None:
     keyboard = InlineKeyboardMarkup([[InlineKeyboardButton("عضویت در کانال PULSE", url=CHANNEL_JOIN_URL)]])
-    await message.reply_text("برای استفاده از دستورات مدیریتی ربات، ابتدا باید عضو کانال رسمی PULSE شوی.", reply_markup=keyboard)
-async def require_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    await message.reply_text("برای استفاده از دستورات مدیریتی ربات، ابتدا باید عضو کانال رسمی PULSE شوی.", reply_markup=keyboard)async def require_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
     if not await is_group_admin(update, context):
         return False
     chat, user, message = update.effective_chat, update.effective_user, update.effective_message
@@ -437,8 +436,7 @@ async def show_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     role = status_map.get(current_member.status, "نامشخص") if current_member else "نامشخص"
     custom_title = (getattr(current_member, "custom_title", None) or "---") if current_member else "---"
 
-    name = html.escape(target.full_name or "کاربر")
-    body = (
+    name = html.escape(target.full_name or "کاربر")    body = (
         f"🔸نام کاربر : <a href=\"tg://user?id={target.id}\">{name}</a>\n"
         f"🔸مقام : {html.escape(role)} ✈️\n"
         f"🔸ایدی عددی : <code>{target.id}</code>\n"        f"🔸لقب کاربر : {html.escape(custom_title)}\n"
@@ -659,7 +657,6 @@ async def render_stats(chat_id: int, actor, context: ContextTypes.DEFAULT_TYPE,
                 body += f'\n{medal} <a href="tg://user?id={r["user_id"]}">{name}</a> — <b>{r["messages"]}</b> پیام'
     return body, stats_keyboard(view,page), title
 
-
 async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section: str) -> None:    chat = update.effective_chat
     if not chat: return
     gid = chat.id
@@ -862,8 +859,22 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         if action == "admins":
             if chat:
                 admins = await context.bot.get_chat_administrators(chat.id)
-                body = "مدیران گروه:\n" + "\n".join(
+                body = "مدیران گروه:\\n" + "\\n".join(
                     f"• {m.user.full_name} — {m.user.id}" for m in admins[:30])
+            else:
+                body = "این گزینه را داخل گروه اجرا کنید."
+        elif action == "warnings":
+            if chat:
+                with db() as c:
+                    rows = c.execute(
+                        "SELECT w.user_id,w.count,s.full_name,s.username FROM warnings w "
+                        "LEFT JOIN seen_members s ON s.chat_id=w.chat_id AND s.user_id=w.user_id "
+                        "WHERE w.chat_id=? AND w.count>0 ORDER BY w.count DESC LIMIT 40",
+                        (chat.id,),
+                    ).fetchall()
+                body = "لیست اخطار\\n" + ("\\n".join(
+                    f"• {r['full_name'] or r['username'] or r['user_id']} — {r['count']} اخطار"
+                    for r in rows) or "اخطاری ثبت نشده است.")
             else:
                 body = "این گزینه را داخل گروه اجرا کنید."
         elif action == "permissions":
@@ -877,8 +888,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 body = "این گزینه را داخل گروه اجرا کنید."
         elif action == "groups":
             if not is_owner(q.from_user.id):
-                await q.answer("فقط مالک ربات.", show_alert=True); return
-            with db() as c:
+                await q.answer("فقط مالک ربات.", show_alert=True); return            with db() as c:
                 rows = c.execute("SELECT chat_id,title FROM group_settings ORDER BY title LIMIT 40").fetchall()
             body = "گروه‌های ثبت‌شده:\n" + ("\n".join(f"• {r['title'] or 'بدون عنوان'} — {r['chat_id']}" for r in rows) or "گروهی ثبت نشده است.")
         else:
@@ -1097,8 +1107,7 @@ async def grant_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     if not update.effective_user or not is_owner(update.effective_user.id):
         await update.effective_message.reply_text("فقط مالک ربات اجازه دارد."); return
     if len(context.args) < 2 or not context.args[0].lstrip("-").isdigit() or not context.args[1].isdigit():
-        await update.effective_message.reply_text("فرمت: /grant CHAT_ID روز"); return
-    chat_id, days = int(context.args[0]), max(1,min(int(context.args[1]),3650))
+        await update.effective_message.reply_text("فرمت: /grant CHAT_ID روز"); return    chat_id, days = int(context.args[0]), max(1,min(int(context.args[1]),3650))
     expiry = (datetime.now(timezone.utc)+timedelta(days=days)).isoformat()
     with db() as c:
         c.execute("INSERT INTO subscriptions(chat_id,plan,expires_at,updated_by) VALUES(?,?,?,?) "
@@ -1317,8 +1326,7 @@ async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE)
         "panel": panel, "settings": settings_command, "security": security_command,
         "admins": admins_command, "permissions": permissions_command, "owner": owner_command,
         "support": support_command, "warn": warn_command, "clearwarn": clearwarn_command, "mute": mute_command,
-        "unmute": unmute_command, "ban": ban_command, "unban": unban_command,
-        "kick": kick_command, "welcome": welcome_command, "filter": filter_command,
+        "unmute": unmute_command, "ban": ban_command, "unban": unban_command,        "kick": kick_command, "welcome": welcome_command, "filter": filter_command,
         "filters": filters_command, "unfilter": unfilter_command, "lock": lock_command,
         "report": report_command, "subscription": subscription_command,
     }
