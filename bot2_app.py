@@ -22,11 +22,13 @@ from telegram import (
 from telegram.constants import ChatMemberStatus, ChatType
 from telegram.error import BadRequest, Forbidden, TelegramError
 from telegram.ext import (
-    Application, CallbackQueryHandler, CommandHandler, ContextTypes,
+    Application, ApplicationHandlerStop, CallbackQueryHandler, CommandHandler, ContextTypes,
     MessageHandler, filters,
 )
 
 OWNER_ID = int(os.getenv("BOT2_OWNER_ID") or os.getenv("OWNER_ID") or "7361198009")
+CHANNEL_ID = int(os.getenv("PULSE_CHANNEL_ID", "-1003471377338"))
+CHANNEL_JOIN_URL = os.getenv("PULSE_CHANNEL_URL", "https://t.me/+p5ks00gxMmEO")
 DB_PATH = Path(os.getenv("BOT2_DB_PATH", "data/pulse_bot2.sqlite3"))
 LOG = logging.getLogger("PULSE_BOT_2")
 FLOOD_WINDOW = 8.0
@@ -45,7 +47,7 @@ WEEKDAY_FA = ["دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشن
 
 # Plain Persian text aliases are supported in groups alongside the existing /commands.
 PERSIAN_COMMAND_ALIASES = {
-    "شروع": "start", "راهنما": "help", "پنل": "panel",
+    "شروع": "start", "راهنما": "help", "پنل": "panel", "نصب": "install", "لقب ربات": "nickname",
     "تنظیمات": "settings", "امنیت": "security", "مدیران": "admins",
     "دسترسی": "permissions", "مالک": "owner", "پشتیبانی": "support",
     "اخطار": "warn", "سکوت": "mute", "رفع سکوت": "unmute",
@@ -97,6 +99,7 @@ def init_db() -> None:
             lock_forward INTEGER NOT NULL DEFAULT 0,
             anti_flood INTEGER NOT NULL DEFAULT 1,
             anti_spam INTEGER NOT NULL DEFAULT 1,
+            bot_nickname TEXT NOT NULL DEFAULT '',
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
         CREATE TABLE IF NOT EXISTS warnings(
@@ -115,8 +118,12 @@ def init_db() -> None:
             PRIMARY KEY(chat_id,keyword)
         );
         CREATE TABLE IF NOT EXISTS subscriptions(
-            chat_id INTEGER PRIMARY KEY, plan TEXT NOT NULL DEFAULT 'trial',
+            chat_id INTEGER PRIMARY KEY, plan TEXT NOT NULL DEFAULT 'uninstalled',
             expires_at TEXT, updated_by INTEGER, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS group_installations(
+            chat_id INTEGER PRIMARY KEY, plan TEXT NOT NULL,
+            installed_at TEXT NOT NULL, expires_at TEXT NOT NULL, installed_by INTEGER NOT NULL
         );
         CREATE TABLE IF NOT EXISTS activity(
             chat_id INTEGER PRIMARY KEY, messages INTEGER NOT NULL DEFAULT 0,
@@ -136,6 +143,10 @@ def init_db() -> None:
         CREATE INDEX IF NOT EXISTS idx_daily_activity_date
             ON daily_user_activity(chat_id,activity_date);
         """)
+        try:
+            c.execute("ALTER TABLE group_settings ADD COLUMN bot_nickname TEXT NOT NULL DEFAULT ''")
+        except sqlite3.OperationalError:
+            pass
         c.commit()
 
 def ensure_group(chat_id: int, title: str = "") -> None:
@@ -148,7 +159,7 @@ def ensure_group(chat_id: int, title: str = "") -> None:
         c.execute(
             "INSERT OR IGNORE INTO subscriptions(chat_id,plan,expires_at) "
             "VALUES(?,?,?)",
-            (chat_id, "trial", (datetime.now(timezone.utc)+timedelta(days=7)).isoformat()),
+            (chat_id, "uninstalled", None),
         )
         c.execute("INSERT OR IGNORE INTO activity(chat_id) VALUES(?)", (chat_id,))
         c.commit()
@@ -186,9 +197,39 @@ async def is_group_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     except TelegramError:
         return False
 
+async def is_group_installed(chat_id: int) -> bool:
+    with db() as c:
+        row = c.execute("SELECT expires_at FROM group_installations WHERE chat_id=?", (chat_id,)).fetchone()
+    if not row:
+        return False
+    try:
+        return datetime.fromisoformat(row["expires_at"]) > datetime.now(timezone.utc)
+    except (TypeError, ValueError):
+        return False
+
+async def is_channel_member(user_id: int, bot) -> bool:
+    try:
+        member = await bot.get_chat_member(CHANNEL_ID, user_id)
+        return member.status not in (ChatMemberStatus.LEFT, ChatMemberStatus.BANNED)
+    except TelegramError as exc:
+        LOG.warning("Could not verify channel membership for %s: %s", user_id, exc)
+        return False
+
+async def channel_join_prompt(message) -> None:
+    keyboard = InlineKeyboardMarkup([[InlineKeyboardButton("عضویت در کانال PULSE", url=CHANNEL_JOIN_URL)]])
+    await message.reply_text("برای استفاده از دستورات مدیریتی ربات، ابتدا باید عضو کانال رسمی PULSE شوی.", reply_markup=keyboard)
+
 async def require_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
-    # Admin-only commands stay completely silent for ordinary members.
-    return await is_group_admin(update, context)
+    if not await is_group_admin(update, context):
+        return False
+    chat, user, message = update.effective_chat, update.effective_user, update.effective_message
+    if not chat or not user or not await is_group_installed(chat.id):
+        return False
+    if not await is_channel_member(user.id, context.bot):
+        if message:
+            await channel_join_prompt(message)
+        return False
+    return True
 
 def panel_actor(update: Update) -> str:
     user = update.effective_user
@@ -224,6 +265,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = update.effective_user
     chat = update.effective_chat
     if chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
+        if not await is_group_installed(chat.id):
+            return
         ensure_group(chat.id, chat.title or "")
         await update.effective_message.reply_text("PULSE فعال است. برای بازکردن پنل، «پنل» را بفرست.")
         return
@@ -251,9 +294,70 @@ def help_page_text(page: int, user) -> str:
     return (f"<b>راهنمای PULSE | صفحه {page + 1} از {len(HELP_PAGES)} — {html.escape(title)}</b>\n"
             f"درخواست توسط: <a href=\"tg://user?id={uid}\">{name}</a>\n\n{html.escape(body)}")
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    chat = update.effective_chat
+    if chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP) and not await require_admin(update, context):
+        return
     await update.effective_message.reply_text(help_page_text(0, update.effective_user), reply_markup=help_keyboard(0), parse_mode="HTML", disable_web_page_preview=True)
 
+async def install_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    chat, user, message = update.effective_chat, update.effective_user, update.effective_message
+    if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP) or not message:
+        return
+    if not user or not is_owner(user.id):
+        return
+    try:
+        bot_member = await context.bot.get_chat_member(chat.id, context.bot.id)
+        channel_bot_member = await context.bot.get_chat_member(CHANNEL_ID, context.bot.id)
+        if bot_member.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER):
+            await message.reply_text("برای نصب، ابتدا ربات را در گروه مدیر کن.")
+            return
+        if channel_bot_member.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER):
+            await message.reply_text("ربات باید در کانال رسمی PULSE ادمین باشد تا عضویت کاربران را بررسی کند.")
+            return
+    except TelegramError as exc:
+        LOG.warning("Install preflight failed in chat %s: %s", chat.id, exc)
+        await message.reply_text("بررسی دسترسی نصب انجام نشد. ادمین‌بودن ربات در گروه و کانال را بررسی کن.")
+        return
+    ensure_group(chat.id, chat.title or "")
+    rows = [
+        [InlineKeyboardButton(fancy_button_label("اشتراک سه‌ماهه"), callback_data="install:plan:3")],
+        [InlineKeyboardButton(fancy_button_label("اشتراک شش‌ماهه"), callback_data="install:plan:6")],
+        [InlineKeyboardButton(fancy_button_label("اشتراک یک‌ساله"), callback_data="install:plan:12")],
+    ]
+    await message.reply_text(panel_header("نصب و فعال‌سازی PULSE", update, "مدت اشتراک این گروه را انتخاب کن."), reply_markup=InlineKeyboardMarkup(rows), parse_mode="HTML")
+
+async def bot_keyword_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    msg, chat = update.effective_message, update.effective_chat
+    if not msg or not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+        return
+    if normalize_text_command(msg.text or "") != "ربات" or not await is_group_installed(chat.id):
+        return
+    s = settings(chat.id)
+    nickname = (s.get("bot_nickname") or "").strip()
+    await msg.reply_text(nickname if nickname else "جانم؟ ربات فعاله!")
+
+async def nickname_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await require_admin(update, context):
+        return
+    chat, message = update.effective_chat, update.effective_message
+    if not chat or not message:
+        return
+    value = " ".join(context.args).strip()
+    if not value:
+        current = settings(chat.id).get("bot_nickname") or "تنظیم نشده"
+        await message.reply_text(f"لقب فعلی ربات: {current}\nبرای تغییر: لقب ربات متن دلخواه")
+        return
+    if value.casefold() in ("حذف", "پاک", "خاموش", "off"):
+        value = ""
+    with db() as c:
+        c.execute("UPDATE group_settings SET bot_nickname=?,updated_at=CURRENT_TIMESTAMP WHERE chat_id=?", (value[:100], chat.id))
+        c.commit()
+    await message.reply_text("لقب ربات پاک شد." if not value else f"لقب ربات ثبت شد: {value[:100]}")
+
 async def ping(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    chat = update.effective_chat
+    if chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP) and not await require_admin(update, context):
+        return
     await update.effective_message.reply_text("PULSE BOT 2: اتصال برقرار است.")
 
 async def show_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -602,8 +706,48 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     q = update.callback_query
     if not q:
         return
-    await q.answer()
     data = q.data or ""
+    if not data.startswith("install:plan:"):
+        await q.answer()
+    if data.startswith("install:plan:"):
+        chat = q.message.chat if q.message else None
+        if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP) or not is_owner(q.from_user.id):
+            await q.answer("فقط سازنده ربات می‌تواند اشتراک را فعال کند.", show_alert=True)
+            return
+        try:
+            months = int(data.rsplit(":", 1)[1])
+        except ValueError:
+            await q.answer("مدت اشتراک نامعتبر است.", show_alert=True)
+            return
+        if months not in (3, 6, 12):
+            await q.answer("مدت اشتراک نامعتبر است.", show_alert=True)
+            return
+        now = datetime.now(timezone.utc)
+        expiry = now + timedelta(days={3: 90, 6: 180, 12: 365}[months])
+        plan = {3: "سه‌ماهه", 6: "شش‌ماهه", 12: "یک‌ساله"}[months]
+        with db() as c:
+            c.execute("INSERT INTO group_installations(chat_id,plan,installed_at,expires_at,installed_by) VALUES(?,?,?,?,?) ON CONFLICT(chat_id) DO UPDATE SET plan=excluded.plan,installed_at=excluded.installed_at,expires_at=excluded.expires_at,installed_by=excluded.installed_by", (chat.id, plan, now.isoformat(), expiry.isoformat(), q.from_user.id))
+            c.execute("INSERT INTO subscriptions(chat_id,plan,expires_at,updated_by) VALUES(?,?,?,?) ON CONFLICT(chat_id) DO UPDATE SET plan=excluded.plan,expires_at=excluded.expires_at,updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP", (chat.id, plan, expiry.isoformat(), q.from_user.id))
+            c.commit()
+        try:
+            group = await context.bot.get_chat(chat.id)
+            bot_member = await context.bot.get_chat_member(chat.id, context.bot.id)
+            invite = getattr(group, "invite_link", None) or getattr(group, "username", None)
+            invite_text = ("https://t.me/" + invite if getattr(group, "username", None) else invite) if invite else "در دسترس نیست"
+            permissions = []
+            for attr, label in (("can_delete_messages","حذف پیام"),("can_restrict_members","محدودکردن اعضا"),("can_invite_users","دعوت اعضا"),("can_pin_messages","سنجاق پیام"),("can_manage_chat","مدیریت گروه")):
+                permissions.append(label + (": دارد" if getattr(bot_member, attr, False) else ": ندارد"))
+            photo = getattr(group, "photo", None)
+            details = (f"<b>نصب PULSE با موفقیت فعال شد</b>\n\nنام گروه: {html.escape(group.title or chat.title or '---')}\nشناسه گروه: <code>{chat.id}</code>\nلینک گروه: {html.escape(invite_text)}\nاشتراک: {plan}\nتاریخ پایان: {expiry.astimezone(STATS_TIMEZONE).strftime('%Y/%m/%d %H:%M')}\n\n<b>دسترسی‌های ربات</b>\n" + "\n".join("• " + html.escape(x) for x in permissions))
+            if photo:
+                await q.message.reply_photo(photo=photo.big_file_id, caption=details, parse_mode="HTML")
+                await q.message.delete()
+            else:
+                await q.edit_message_text(details, parse_mode="HTML", disable_web_page_preview=True)
+        except TelegramError as exc:
+            LOG.warning("Installed group %s but could not display full group report: %s", chat.id, exc)
+            await q.edit_message_text(f"اشتراک {plan} برای گروه ثبت شد و نصب فعال است. شناسه گروه: <code>{chat.id}</code>\nتاریخ پایان: {expiry.isoformat()}", parse_mode="HTML")
+        return
     if data in ("panel:close", "help:close"):
         if q.message: await q.message.delete()
         return
@@ -614,6 +758,23 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         await q.edit_message_text(help_page_text(page, q.from_user), reply_markup=help_keyboard(page), parse_mode="HTML", disable_web_page_preview=True)
         return
     chat = q.message.chat if q.message else None
+    if data.startswith(("panel:", "toggle:", "stats:", "do:")) and chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
+        if not await is_group_installed(chat.id):
+            await q.answer("ابتدا سازنده باید دستور نصب را اجرا و اشتراک را فعال کند.", show_alert=True)
+            return
+        try:
+            member = await context.bot.get_chat_member(chat.id, q.from_user.id)
+            is_admin = member.status in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER) or is_owner(q.from_user.id)
+        except TelegramError:
+            is_admin = False
+        if not is_admin:
+            await q.answer("فقط مدیران گروه اجازه استفاده از این بخش را دارند.", show_alert=True)
+            return
+        if not await is_channel_member(q.from_user.id, context.bot):
+            await q.answer("برای استفاده از پنل، ابتدا عضو کانال رسمی PULSE شو.", show_alert=True)
+            if q.message:
+                await q.message.reply_text("عضویت در کانال برای اجرای دستورات مدیریتی الزامی است.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("عضویت در کانال PULSE", url=CHANNEL_JOIN_URL)]]))
+            return
     if data == "stats:home" or data.startswith("stats:view:"):
         if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
             return
@@ -890,7 +1051,8 @@ async def report_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     await show_panel(update, context, "stats")
 
 async def subscription_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await show_panel(update, context, "subscription")
+    if await require_admin(update, context):
+        await show_panel(update, context, "subscription")
 
 async def grant_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.effective_user or not is_owner(update.effective_user.id):
@@ -929,9 +1091,33 @@ async def cached_admin_ids(chat_id: int, bot) -> set[int]:
     ADMIN_CACHE[chat_id] = (now, ids)
     return ids
 
+async def preinstall_gate(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    chat, user, message = update.effective_chat, update.effective_user, update.effective_message
+    if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+        return
+    if await is_group_installed(chat.id):
+        if user and message and message.text and (message.text.startswith("/") or resolve_text_alias(message.text) is not None):
+            try:
+                member = await context.bot.get_chat_member(chat.id, user.id)
+                admin_sender = member.status in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER) or is_owner(user.id)
+            except TelegramError:
+                admin_sender = False
+            if admin_sender and not await is_channel_member(user.id, context.bot):
+                await channel_join_prompt(message)
+                raise ApplicationHandlerStop
+        return
+    if user and is_owner(user.id) and message and message.text:
+        raw = normalize_text_command(message.text)
+        if raw == "نصب" or raw.startswith("/install"):
+            return
+    # Before installation or after expiry, the bot remains silent in this group.
+    raise ApplicationHandlerStop
+
 async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     msg, chat, user = update.effective_message, update.effective_chat, update.effective_user
     if not msg or not chat or not user or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+        return
+    if not await is_group_installed(chat.id):
         return
     if user.is_bot:
         return
@@ -1020,6 +1206,8 @@ async def welcome_new_members(update: Update, context: ContextTypes.DEFAULT_TYPE
     chat, msg = update.effective_chat, update.effective_message
     if not chat or not msg or chat.type not in (ChatType.GROUP,ChatType.SUPERGROUP):
         return
+    if not await is_group_installed(chat.id):
+        return
     inviter = msg.from_user
     for member in msg.new_chat_members:
         if member.is_bot:
@@ -1045,6 +1233,8 @@ async def post_init(app: Application) -> None:
         BotCommand("start", "شروع و معرفی PULSE"),
         BotCommand("help", "راهنمای دستورها"),
         BotCommand("panel", "پنل مدیریت گروه"),
+        BotCommand("install", "نصب گروه توسط سازنده"),
+        BotCommand("nickname", "تنظیم لقب پاسخ آزمایشی ربات"),
         BotCommand("settings", "تنظیمات گروه"),
         BotCommand("security", "امنیت و ضداسپم"),
         BotCommand("lock", "قفل لینک، فوروارد یا سیل"),
@@ -1085,7 +1275,7 @@ async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE)
     command_name, args = resolved
     context._args = args
     callbacks = {
-        "start": start, "help": help_command, "ping": ping, "id": show_id,
+        "start": start, "help": help_command, "ping": ping, "id": show_id, "install": install_command, "nickname": nickname_command,
         "panel": panel, "settings": settings_command, "security": security_command,
         "admins": admins_command, "permissions": permissions_command, "owner": owner_command,
         "support": support_command, "warn": warn_command, "clearwarn": clearwarn_command, "mute": mute_command,
@@ -1103,6 +1293,10 @@ def register_handlers(application: Application) -> None:
     """Attach all group-management features to the one shared Telegram application."""
     init_db()
     application.add_handler(
+        MessageHandler(filters.ALL, preinstall_gate),
+        group=-3,
+    )
+    application.add_handler(
         MessageHandler(filters.ALL & ~filters.StatusUpdate.ALL, moderation_handler),
         group=-2,
     )
@@ -1111,7 +1305,7 @@ def register_handlers(application: Application) -> None:
         group=-1,
     )
     handlers = [
-        ("start", start), ("help", help_command), ("ping", ping), ("id", show_id),
+        ("start", start), ("help", help_command), ("ping", ping), ("id", show_id), ("install", install_command), ("nickname", nickname_command),
         ("panel", panel), ("settings", settings_command), ("security", security_command),
         ("admins", admins_command), ("permissions", permissions_command),
         ("owner", owner_command), ("support", support_command), ("warn", warn_command),
@@ -1125,6 +1319,11 @@ def register_handlers(application: Application) -> None:
     for name, callback in handlers:
         application.add_handler(CommandHandler(name, callback))
     application.add_handler(
-        MessageHandler(filters.TEXT & ~filters.COMMAND, text_command_alias)
+        MessageHandler(filters.TEXT & filters.Regex(r"(?i)^ربات$"), bot_keyword_handler),
+        group=0,
+    )
+    application.add_handler(
+        MessageHandler(filters.TEXT & ~filters.COMMAND, text_command_alias),
+        group=1,
     )
     application.add_handler(CallbackQueryHandler(callback_handler))
