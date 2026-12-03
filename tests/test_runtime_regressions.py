@@ -107,3 +107,37 @@ class PrivateTruthDareRegressionTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PanelLayoutRegressionTests(unittest.IsolatedAsyncioTestCase):
+    async def _callbacks_for(self, section):
+        update = SimpleNamespace(
+            effective_chat=SimpleNamespace(id=123, type=bot2_app.ChatType.PRIVATE),
+            effective_user=SimpleNamespace(id=101, full_name="Tester"),
+            callback_query=None,
+            effective_message=SimpleNamespace(reply_text=AsyncMock()),
+        )
+        await bot2_app.show_panel(update, SimpleNamespace(), section)
+        markup = update.effective_message.reply_text.await_args.kwargs["reply_markup"]
+        return {
+            button.callback_data
+            for row in markup.inline_keyboard
+            for button in row
+            if button.callback_data
+        }
+
+    async def test_first_requested_lists_page_is_present(self):
+        callbacks = await self._callbacks_for("lists:1")
+        self.assertTrue({
+            "do:config", "do:night_mode", "do:owners", "do:admins",
+            "do:special_members", "do:warnings", "do:banned", "do:muted",
+            "stats:view:admins", "panel:lists:2", "panel:home",
+        }.issubset(callbacks))
+
+    async def test_second_requested_lists_page_is_present(self):
+        callbacks = await self._callbacks_for("lists:2")
+        self.assertTrue({
+            "do:invite", "do:rules", "do:join_exempt", "do:group_info",
+            "stats:home", "do:add_stats", "do:single_list", "do:add_exempt",
+            "do:blocked_join", "do:filters", "panel:lists:1", "panel:home",
+        }.issubset(callbacks))
