@@ -155,7 +155,7 @@ class PanelSettingsRegressionTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(expected.issubset(callbacks), f"lock page {page} is incomplete")
 
     def test_persian_profanity_matcher_uses_normalized_text(self):
-        self.assertTrue(bot2_app.contains_persian_profanity("این یک ک س است"))
+        self.assertTrue(bot2_app.contains_persian_profanity("این یک ک ص است"))
         self.assertFalse(bot2_app.contains_persian_profanity("سلام، روز خوبی داشته باشی"))
 
     async def test_settings_pages_one_to_three_render(self):
