@@ -683,6 +683,8 @@ async def post_init(app: Application) -> None:
 
 def build_application(token: str) -> Application:
     app = Application.builder().token(token).post_init(post_init).build()
+    from pulse.group_management import register_management_handlers
+    register_management_handlers(app, str(DB_PATH))
     # Moderation is registered in an earlier handler group so it runs before ordinary commands.
     app.add_handler(MessageHandler(filters.ALL & ~filters.StatusUpdate.ALL, moderation_handler), group=-2)
     app.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, welcome_new_members), group=-1)
