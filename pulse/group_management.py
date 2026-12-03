@@ -622,31 +622,53 @@ async def moderation_and_text_handler(update: Update, context: ContextTypes.DEFA
             import random
             await msg.reply_text(random.choice(BOT_CALL_RESPONSES))
             return
-        # Exact group text shortcuts.
-        if raw=="تنظیمات":
+        # Persian text shortcuts for PULSE BOT 2 (ordinary group messages).
+        # Normalize Arabic Yeh/Kaf and half-spaces so common keyboard variants work.
+        shortcut = raw.translate(str.maketrans({"ي":"ی", "ك":"ک"}))
+        shortcut = re.sub(r"\\s+", " ", shortcut.replace("\u200c", " ")).strip()
+        if shortcut in ("پنل", "پنل مدیریت"):
+            if await permitted(context,path,chat.id,user.id,"manage"):
+                await send_panel(update,context,"home")
+            return
+        if shortcut in ("راهنما", "دستورات", "کمک"):
+            await send_panel(update,context,"help")
+            return
+        if shortcut in ("تنظیمات", "تنظیمات گروه"):
             if await permitted(context,path,chat.id,user.id,"settings"):
                 await send_panel(update,context,"settings")
             return
-        if raw=="پیکربندی":
+        if shortcut in ("امنیت", "امنیت گروه"):
+            if await permitted(context,path,chat.id,user.id,"settings"):
+                await send_panel(update,context,"core")
+            return
+        if shortcut in ("مدیران", "فهرست مدیران"):
+            if await permitted(context,path,chat.id,user.id,"manage"):
+                await send_panel(update,context,"admins")
+            return
+        if shortcut in ("مدیریت", "مدیریت گروه"):
+            if await permitted(context,path,chat.id,user.id,"manage"):
+                await send_panel(update,context,"management")
+            return
+        if shortcut=="پیکربندی":
             if await permitted(context,path,chat.id,user.id,"manage"):
                 await send_panel(update,context,"config")
             return
-        if raw=="لینک":
+        if shortcut=="لینک":
             if await permitted(context,path,chat.id,user.id,"links"):
                 await send_panel(update,context,"invite")
             return
-        if raw=="پاکسازی":
+        if shortcut=="پاکسازی":
             if await permitted(context,path,chat.id,user.id,"cleanup"):
                 await send_panel(update,context,"cleanup")
             return
-        if raw=="آمار":
+        if shortcut=="آمار":
             if msg.reply_to_message and msg.reply_to_message.from_user:
                 target=msg.reply_to_message.from_user
                 await msg.reply_text(await user_stats_text(path,chat.id,target.id,target.full_name,target.username),parse_mode="HTML")
             elif await permitted(context,path,chat.id,user.id,"stats"):
                 await send_panel(update,context,"stats")
             return
-        if raw=="آیدی":
+        if shortcut=="آیدی":
             target=msg.reply_to_message.from_user if msg.reply_to_message else user
             await msg.reply_text(await user_stats_text(path,chat.id,target.id,target.full_name,target.username),parse_mode="HTML")
             return
