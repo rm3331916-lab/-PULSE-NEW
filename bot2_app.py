@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Optional
 
 from telegram import (
-    Update, InlineKeyboardButton, InlineKeyboardMarkup, BotCommand,
+    Update, InlineKeyboardButton, InlineKeyboardMarkup, BotCommand, MessageEntity,
     BotCommandScopeAllGroupChats, BotCommandScopeDefault, ChatPermissions,
 )
 from telegram.constants import ChatMemberStatus, ChatType
@@ -46,7 +46,7 @@ PERSIAN_COMMAND_ALIASES = {
     "خوشامدگویی": "welcome", "فیلتر": "filter", "فیلترها": "filters",
     "حذف فیلتر": "unfilter", "قفل": "lock", "گزارش": "report",
     "اشتراک": "subscription", "اتصال": "ping", "شناسه": "id",
-    "شناسه گروه": "id",
+    "شناسه گروه": "id", "حذف اخطار": "clearwarn", "لغو اخطار": "clearwarn", "پاک کردن اخطار": "clearwarn",
 }
 
 def normalize_text_command(value: str) -> str:
@@ -92,6 +92,12 @@ def init_db() -> None:
             count INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY(chat_id,user_id)
         );
+        CREATE TABLE IF NOT EXISTS seen_members(
+            chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
+            username TEXT, full_name TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY(chat_id,user_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_seen_members_username ON seen_members(chat_id, username);
         CREATE TABLE IF NOT EXISTS filters(
             chat_id INTEGER NOT NULL, keyword TEXT NOT NULL, response TEXT NOT NULL,
             PRIMARY KEY(chat_id,keyword)
@@ -156,11 +162,8 @@ async def is_group_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         return False
 
 async def require_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
-    if await is_group_admin(update, context):
-        return True
-    if update.effective_message:
-        await update.effective_message.reply_text("این دستور فقط برای مدیران گروه فعال است.")
-    return False
+    # Admin-only commands stay completely silent for ordinary members.
+    return await is_group_admin(update, context)
 
 def panel_actor(update: Update) -> str:
     user = update.effective_user
@@ -245,10 +248,11 @@ async def security_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 async def admins_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if await require_admin(update, context): await show_panel(update, context, "admins")
 async def permissions_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await show_panel(update, context, "admins")
+    if await require_admin(update, context):
+        await show_panel(update, context, "admins")
 async def owner_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.effective_user or not is_owner(update.effective_user.id):
-        await update.effective_message.reply_text("این بخش فقط برای مالک ربات است."); return
+        return
     await show_panel(update, context, "owner")
 async def support_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await show_panel(update, context, "support")
@@ -320,7 +324,6 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         if chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
             member = await context.bot.get_chat_member(chat.id, q.from_user.id)
             if member.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER) and not is_owner(q.from_user.id):
-                await q.answer("فقط مدیران گروه اجازه استفاده دارند.", show_alert=True)
                 return
         fake = Update(update.update_id, callback_query=q)
         await show_panel(fake, context, section)
@@ -331,7 +334,6 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             return
         member = await context.bot.get_chat_member(chat.id, q.from_user.id)
         if member.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER) and not is_owner(q.from_user.id):
-            await q.answer("دسترسی مدیر لازم است.", show_alert=True)
             return
         parts = data.split(":")
         key = parts[1]
@@ -375,93 +377,134 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         await q.edit_message_text(panel_body, reply_markup=panel_footer([]), parse_mode="HTML", disable_web_page_preview=True)
         return
 
-def replied_user(update: Update):
-    msg = update.effective_message
-    return msg.reply_to_message.from_user if msg and msg.reply_to_message else None
+def target_mention(user) -> str:
+    name = html.escape(user.full_name or user.username or str(user.id))
+    return f'<a href="tg://user?id={user.id}">{name}</a>'
+
+
+async def resolve_target(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    message, chat = update.effective_message, update.effective_chat
+    if not message or not chat: return None
+    if message.reply_to_message and message.reply_to_message.from_user:
+        return message.reply_to_message.from_user
+    for entity in (message.entities or []):
+        if entity.type == MessageEntity.TEXT_MENTION and entity.user: return entity.user
+    if not context.args: return None
+    raw = context.args[0].strip()
+    if raw.startswith("@"):
+        with db() as c:
+            row = c.execute("SELECT user_id FROM seen_members WHERE chat_id=? AND lower(username)=?",
+                            (chat.id, raw[1:].casefold())).fetchone()
+        if not row: return None
+        user_id = int(row["user_id"])
+    else:
+        if not raw.lstrip("-").isdigit(): return None
+        user_id = int(raw)
+    try:
+        return (await context.bot.get_chat_member(chat.id, user_id)).user
+    except TelegramError:
+        with db() as c:
+            row = c.execute("SELECT user_id,username,full_name FROM seen_members WHERE chat_id=? AND user_id=?",
+                            (chat.id,user_id)).fetchone()
+        if not row: return None
+        from telegram import User
+        return User(id=row["user_id"], first_name=row["full_name"] or str(user_id),
+                    is_bot=False, username=row["username"])
+
+
+async def target_or_silent(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await require_admin(update, context): return None
+    target = await resolve_target(update, context)
+    if not target and update.effective_message:
+        await update.effective_message.reply_text("کاربر را با ریپلای، شناسه عددی یا @username مشخص کن.")
+    if target and (target.is_bot or target.id == OWNER_ID):
+        await update.effective_message.reply_text("این کاربر قابل مدیریت نیست.")
+        return None
+    return target
+
 
 async def warn_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not await require_admin(update, context): return
-    target = replied_user(update)
-    if not target:
-        await update.effective_message.reply_text("برای اخطار، روی پیام عضو ریپلای کنید."); return
-    if target.is_bot or target.id == OWNER_ID:
-        await update.effective_message.reply_text("این کاربر قابل اخطار نیست."); return
+    target = await target_or_silent(update, context)
+    if not target: return
     with db() as c:
         c.execute("INSERT INTO warnings(chat_id,user_id,count) VALUES(?,?,1) ON CONFLICT(chat_id,user_id) DO UPDATE SET count=count+1",
                   (update.effective_chat.id,target.id))
         count = c.execute("SELECT count FROM warnings WHERE chat_id=? AND user_id=?",
                           (update.effective_chat.id,target.id)).fetchone()["count"]
         c.commit()
-    await update.effective_message.reply_text(f"اخطار برای {target.full_name} ثبت شد. تعداد اخطار: {count}")
+    await update.effective_message.reply_text(f"اخطار برای {target_mention(target)} ثبت شد. تعداد: {count}", parse_mode="HTML")
+
+
+async def clearwarn_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    target = await target_or_silent(update, context)
+    if not target: return
+    with db() as c:
+        c.execute("DELETE FROM warnings WHERE chat_id=? AND user_id=?", (update.effective_chat.id,target.id))
+        c.commit()
+    await update.effective_message.reply_text(f"اخطارهای {target_mention(target)} پاک شد.", parse_mode="HTML")
+
 
 async def mute_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not await require_admin(update, context): return
-    target = replied_user(update)
-    if not target:
-        await update.effective_message.reply_text("برای سکوت، روی پیام عضو ریپلای کنید."); return
-    try:
-        minutes = max(1, min(int(context.args[0]), 10080)) if context.args else 10
-    except ValueError:
-        minutes = 10
+    target = await target_or_silent(update, context)
+    if not target: return
+    nums = [x for x in context.args if x.isdigit()]
+    minutes = max(1,min(int(nums[-1]),10080)) if nums else 10
     until = datetime.now(timezone.utc) + timedelta(minutes=minutes)
     try:
-        await context.bot.restrict_chat_member(update.effective_chat.id, target.id,
-            permissions=ChatPermissions(can_send_messages=False, can_send_audios=False,
-                can_send_documents=False, can_send_photos=False, can_send_videos=False,
-                can_send_video_notes=False, can_send_voice_notes=False, can_send_polls=False,
-                can_send_other_messages=False, can_add_web_page_previews=False),
-            until_date=until)
-        await update.effective_message.reply_text(f"{target.full_name} به مدت {minutes} دقیقه محدود شد.")
-    except TelegramError as e:
-        await update.effective_message.reply_text(f"محدودسازی انجام نشد: {e}")
+        await context.bot.restrict_chat_member(update.effective_chat.id,target.id,
+            permissions=ChatPermissions(can_send_messages=False,can_send_audios=False,can_send_documents=False,
+                can_send_photos=False,can_send_videos=False,can_send_video_notes=False,can_send_voice_notes=False,
+                can_send_polls=False,can_send_other_messages=False,can_add_web_page_previews=False),until_date=until)
+        await update.effective_message.reply_text(f"کاربر {target_mention(target)} محدود شد.",parse_mode="HTML")
+    except TelegramError:
+        await update.effective_message.reply_text("محدودسازی انجام نشد.")
+
 
 async def unmute_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not await require_admin(update, context): return
-    target = replied_user(update)
-    if not target:
-        await update.effective_message.reply_text("برای رفع سکوت، روی پیام عضو ریپلای کنید."); return
+    target = await target_or_silent(update, context)
+    if not target: return
     try:
-        await context.bot.restrict_chat_member(update.effective_chat.id, target.id,
-            permissions=ChatPermissions(can_send_messages=True, can_send_audios=True,
-                can_send_documents=True, can_send_photos=True, can_send_videos=True,
-                can_send_video_notes=True, can_send_voice_notes=True, can_send_polls=True,
-                can_send_other_messages=True, can_add_web_page_previews=True))
-        await update.effective_message.reply_text(f"محدودیت {target.full_name} برداشته شد.")
-    except TelegramError as e:
-        await update.effective_message.reply_text(f"رفع محدودیت انجام نشد: {e}")
+        await context.bot.restrict_chat_member(update.effective_chat.id,target.id,
+            permissions=ChatPermissions(can_send_messages=True,can_send_audios=True,can_send_documents=True,
+                can_send_photos=True,can_send_videos=True,can_send_video_notes=True,can_send_voice_notes=True,
+                can_send_polls=True,can_send_other_messages=True,can_add_web_page_previews=True))
+        await update.effective_message.reply_text(f"محدودیت {target_mention(target)} برداشته شد.",parse_mode="HTML")
+    except TelegramError:
+        await update.effective_message.reply_text("رفع محدودیت انجام نشد.")
+
 
 async def ban_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not await require_admin(update, context): return
-    target = replied_user(update)
-    if not target:
-        await update.effective_message.reply_text("برای مسدودسازی، روی پیام عضو ریپلای کنید."); return
+    target = await target_or_silent(update, context)
+    if not target: return
     try:
-        await context.bot.ban_chat_member(update.effective_chat.id, target.id)
-        await update.effective_message.reply_text(f"{target.full_name} از گروه مسدود شد.")
-    except TelegramError as e:
-        await update.effective_message.reply_text(f"مسدودسازی انجام نشد: {e}")
+        await context.bot.ban_chat_member(update.effective_chat.id,target.id)
+        await update.effective_message.reply_text(f"کاربر {target_mention(target)} مسدود شد.",parse_mode="HTML")
+    except TelegramError:
+        await update.effective_message.reply_text("مسدودسازی انجام نشد.")
+
 
 async def unban_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not await require_admin(update, context): return
-    if not context.args or not context.args[0].lstrip("-").isdigit():
-        await update.effective_message.reply_text("شناسه عددی کاربر را وارد کنید: /unban 123456"); return
+    target = await resolve_target(update, context)
+    if not target:
+        await update.effective_message.reply_text("برای رفع مسدودی، شناسه عددی یا @username ثبت‌شده را وارد کن.")
+        return
     try:
-        await context.bot.unban_chat_member(update.effective_chat.id, int(context.args[0]), only_if_banned=True)
-        await update.effective_message.reply_text("مسدودی کاربر برداشته شد.")
-    except TelegramError as e:
-        await update.effective_message.reply_text(f"رفع مسدودی انجام نشد: {e}")
+        await context.bot.unban_chat_member(update.effective_chat.id,target.id,only_if_banned=True)
+        await update.effective_message.reply_text(f"مسدودی {target_mention(target)} برداشته شد.",parse_mode="HTML")
+    except TelegramError:
+        await update.effective_message.reply_text("رفع مسدودی انجام نشد.")
+
 
 async def kick_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not await require_admin(update, context): return
-    target = replied_user(update)
-    if not target:
-        await update.effective_message.reply_text("برای اخراج، روی پیام عضو ریپلای کنید."); return
+    target = await target_or_silent(update, context)
+    if not target: return
     try:
-        await context.bot.ban_chat_member(update.effective_chat.id, target.id)
-        await context.bot.unban_chat_member(update.effective_chat.id, target.id, only_if_banned=True)
-        await update.effective_message.reply_text(f"{target.full_name} از گروه اخراج شد.")
-    except TelegramError as e:
-        await update.effective_message.reply_text(f"اخراج انجام نشد: {e}")
+        await context.bot.ban_chat_member(update.effective_chat.id,target.id)
+        await context.bot.unban_chat_member(update.effective_chat.id,target.id,only_if_banned=True)
+        await update.effective_message.reply_text(f"کاربر {target_mention(target)} از گروه اخراج شد.",parse_mode="HTML")
+    except TelegramError:
+        await update.effective_message.reply_text("اخراج انجام نشد.")
 
 async def welcome_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not await require_admin(update, context): return
@@ -568,6 +611,11 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
     if user.is_bot or is_owner(user.id):
         return
     ensure_group(chat.id, chat.title or "")
+    with db() as c:
+        c.execute("INSERT INTO seen_members(chat_id,user_id,username,full_name) VALUES(?,?,?,?) "
+                  "ON CONFLICT(chat_id,user_id) DO UPDATE SET username=excluded.username,full_name=excluded.full_name",
+                  (chat.id,user.id,user.username,user.full_name or ""))
+        c.commit()
     s = settings(chat.id)
     with db() as c:
         c.execute("UPDATE activity SET messages=messages+1,last_seen=? WHERE chat_id=?",
@@ -659,7 +707,8 @@ async def post_init(app: Application) -> None:
         BotCommand("lock", "قفل لینک، فوروارد یا سیل"),
         BotCommand("admins", "فهرست مدیران"),
         BotCommand("permissions", "راهنمای دسترسی‌ها"),
-        BotCommand("warn", "ثبت اخطار با ریپلای"),
+        BotCommand("warn", "ثبت اخطار با ریپلای، شناسه یا نام کاربری"),
+        BotCommand("clearwarn", "پاک‌کردن اخطارهای عضو"),
         BotCommand("mute", "محدودکردن عضو با ریپلای"),
         BotCommand("unmute", "رفع محدودیت با ریپلای"),
         BotCommand("ban", "مسدودسازی با ریپلای"),
@@ -696,7 +745,7 @@ async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE)
         "start": start, "help": help_command, "ping": ping, "id": show_id,
         "panel": panel, "settings": settings_command, "security": security_command,
         "admins": admins_command, "permissions": permissions_command, "owner": owner_command,
-        "support": support_command, "warn": warn_command, "mute": mute_command,
+        "support": support_command, "warn": warn_command, "clearwarn": clearwarn_command, "mute": mute_command,
         "unmute": unmute_command, "ban": ban_command, "unban": unban_command,
         "kick": kick_command, "welcome": welcome_command, "filter": filter_command,
         "filters": filters_command, "unfilter": unfilter_command, "lock": lock_command,
@@ -727,6 +776,7 @@ def register_handlers(application: Application) -> None:
         ("unban", unban_command), ("kick", kick_command), ("welcome", welcome_command),
         ("filter", filter_command), ("filters", filters_command), ("unfilter", unfilter_command),
         ("lock", lock_command), ("report", report_command), ("subscription", subscription_command),
+        ("clearwarn", clearwarn_command), ("unwarn", clearwarn_command),
         ("grant", grant_command), ("revoke", revoke_command),
     ]
     for name, callback in handlers:
