@@ -217,8 +217,7 @@ async def is_channel_member(user_id: int, bot) -> bool:
 
 async def channel_join_prompt(message) -> None:
     keyboard = InlineKeyboardMarkup([[InlineKeyboardButton("عضویت در کانال PULSE", url=CHANNEL_JOIN_URL)]])
-    await message.reply_text("برای استفاده از دستورات مدیریتی ربات، ابتدا باید عضو کانال رسمی PULSE شوی.", reply_markup=keyboard)async def require_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
-    if not await is_group_admin(update, context):
+    await message.reply_text("برای استفاده از دستورات مدیریتی ربات، ابتدا باید عضو کانال رسمی PULSE شوی.", reply_markup=keyboard)async def require_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:    if not await is_group_admin(update, context):
         return False
     chat, user, message = update.effective_chat, update.effective_user, update.effective_message
     if not chat or not user or not await is_group_installed(chat.id):
@@ -437,8 +436,7 @@ async def show_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     custom_title = (getattr(current_member, "custom_title", None) or "---") if current_member else "---"
 
     name = html.escape(target.full_name or "کاربر")    body = (
-        f"🔸نام کاربر : <a href=\"tg://user?id={target.id}\">{name}</a>\n"
-        f"🔸مقام : {html.escape(role)} ✈️\n"
+        f"🔸نام کاربر : <a href=\"tg://user?id={target.id}\">{name}</a>\n"        f"🔸مقام : {html.escape(role)} ✈️\n"
         f"🔸ایدی عددی : <code>{target.id}</code>\n"        f"🔸لقب کاربر : {html.escape(custom_title)}\n"
         f"🔹شناسه گروه : <code>{chat.id}</code>\n\n"
         f"─┅━ آمار کاربر ━┅─\n\n"
@@ -657,8 +655,7 @@ async def render_stats(chat_id: int, actor, context: ContextTypes.DEFAULT_TYPE,
                 body += f'\n{medal} <a href="tg://user?id={r["user_id"]}">{name}</a> — <b>{r["messages"]}</b> پیام'
     return body, stats_keyboard(view,page), title
 
-async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section: str) -> None:    chat = update.effective_chat
-    if not chat: return
+async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section: str) -> None:    chat = update.effective_chat    if not chat: return
     gid = chat.id
     s = settings(gid) if chat.type in (ChatType.GROUP, ChatType.SUPERGROUP) else {}
     owner = bool(update.effective_user and is_owner(update.effective_user.id))
@@ -668,16 +665,11 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
     elif section.startswith("lists"):
         page = 2 if section.endswith("2") else 1
         if page == 1:
-            labels = ["پیکربندی", "22:50", "مالكين 1", "مدیران", "اعضای ویژه", "لیست اخطار",
-                      "بن شده ها", "سکوت شده ها", "فعالیت مدیران"]
-            callbacks = ["do:permissions", "do:filters", "do:admins", "do:admins", "do:admins",
-                         "do:warnings", "do:banned", "do:muted", "do:admins"]
+            labels = ["مدیران", "لیست اخطار", "فیلتر کلمات", "آمار چت", "دسترسی ربات"]
+            callbacks = ["do:admins", "do:warnings", "do:filters", "panel:stats", "do:permissions"]
         else:
-            labels = ["اشتراک لینک", "قوانین گروه", "اعضا معاف از جوین", "اطلاعات تکمیلی",
-                      "آمار چت", "آمار ادد", "لیست تک", "اعضا معاف از ادد", "ورود ممنوع", "فیلتر کلمات"]
-            callbacks = ["do:invite", "do:permissions", "do:exempt_join", "do:group_info",
-                         "panel:stats", "do:added_stats", "do:admins", "do:exempt_add",
-                         "do:banned", "do:filters"]
+            labels = ["اشتراک لینک", "اطلاعات تکمیلی", "آمار چت", "فیلتر کلمات"]
+            callbacks = ["do:invite", "do:group_info", "panel:stats", "do:filters"]
         rows = [[InlineKeyboardButton(fancy_button_label(labels[i]), callback_data=callbacks[i])] for i in range(len(labels))]
         rows.append([InlineKeyboardButton(fancy_button_label("صفحه قبل" if page == 2 else "صفحه بعد"),
                                            callback_data=f"panel:lists:{1 if page == 2 else 2}")])
@@ -877,8 +869,30 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                     for r in rows) or "اخطاری ثبت نشده است.")
             else:
                 body = "این گزینه را داخل گروه اجرا کنید."
-        elif action == "permissions":
-            body = "PULSE باید مدیر گروه باشد و مجوز حذف پیام‌ها و محدودکردن اعضا را داشته باشد."
+        elif action == "invite":
+            if chat:
+                try:
+                    invite_link = getattr(await context.bot.get_chat(chat.id), "invite_link", None)
+                    if not invite_link:
+                        invite_link = await context.bot.export_chat_invite_link(chat.id)
+                    body = "لینک دعوت گروه:\\n" + invite_link
+                except TelegramError:
+                    body = "ساخت لینک دعوت ممکن نشد؛ ربات باید مجوز دعوت یا مدیریت لینک‌ها را داشته باشد."
+            else:
+                body = "این گزینه را داخل گروه اجرا کنید."
+        elif action == "group_info":
+            if chat:
+                try:
+                    group = await context.bot.get_chat(chat.id)
+                    body = (f"نام گروه: {group.title or '---'}\\n"
+                            f"شناسه گروه: {chat.id}\\n"
+                            f"نوع گروه: {chat.type}\\n"
+                            f"تعداد اعضا: {await context.bot.get_chat_member_count(chat.id)}")
+                except TelegramError:
+                    body = "دریافت اطلاعات گروه ممکن نشد."
+            else:
+                body = "این گزینه را داخل گروه اجرا کنید."
+        elif action == "permissions":            body = "PULSE باید مدیر گروه باشد و مجوز حذف پیام‌ها و محدودکردن اعضا را داشته باشد."
         elif action == "filters":
             if chat:
                 with db() as c:
@@ -1098,7 +1112,6 @@ async def unfilter_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 async def report_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not await require_admin(update, context): return
     await show_panel(update, context, "stats")
-
 async def subscription_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if await require_admin(update, context):
         await show_panel(update, context, "subscription")
@@ -1317,8 +1330,7 @@ async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE)
     if not message or not message.text:
         return
     resolved = resolve_text_alias(message.text)
-    if not resolved:
-        return
+    if not resolved:        return
     command_name, args = resolved
     context._args = args
     callbacks = {
