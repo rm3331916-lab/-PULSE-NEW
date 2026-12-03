@@ -266,10 +266,10 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
         markup = panel_footer([[InlineKeyboardButton("تنظیمات گروه", callback_data="panel:settings"), InlineKeyboardButton("امنیت و ضداسپم", callback_data="panel:security")], [InlineKeyboardButton("مدیران و دسترسی‌ها", callback_data="panel:admins"), InlineKeyboardButton("اعضا و فیلترها", callback_data="panel:members")], [InlineKeyboardButton("گزارش و آمار", callback_data="panel:stats")]])
     elif section == "settings":
         text = panel_header("تنظیمات گروه", update)
-        markup = panel_footer([[InlineKeyboardButton(f"خوشامدگویی: {toggle(s.get('welcome',1))}", callback_data="toggle:welcome"), InlineKeyboardButton(f"ضداسپم: {toggle(s.get('anti_spam',1))}", callback_data="toggle:anti_spam")], [InlineKeyboardButton(f"ضدسیل: {toggle(s.get('anti_flood',1))}", callback_data="toggle:anti_flood"), InlineKeyboardButton(f"قفل لینک: {toggle(s.get('lock_links',0))}", callback_data="toggle:lock_links")], [InlineKeyboardButton(f"قفل فوروارد: {toggle(s.get('lock_forward',0))}", callback_data="toggle:lock_forward")]])
+        markup = panel_footer([[InlineKeyboardButton(f"خوشامدگویی: {toggle(s.get('welcome',1))}", callback_data="toggle:welcome:settings"), InlineKeyboardButton(f"ضداسپم: {toggle(s.get('anti_spam',1))}", callback_data="toggle:anti_spam:settings")], [InlineKeyboardButton(f"ضدسیل: {toggle(s.get('anti_flood',1))}", callback_data="toggle:anti_flood:settings"), InlineKeyboardButton(f"قفل لینک: {toggle(s.get('lock_links',0))}", callback_data="toggle:lock_links:settings")], [InlineKeyboardButton(f"قفل فوروارد: {toggle(s.get('lock_forward',0))}", callback_data="toggle:lock_forward:settings")]])
     elif section == "security":
         text = panel_header("امنیت و ضداسپم", update)
-        markup = panel_footer([[InlineKeyboardButton(f"ضداسپم: {toggle(s.get('anti_spam',1))}", callback_data="toggle:anti_spam"), InlineKeyboardButton(f"ضدسیل: {toggle(s.get('anti_flood',1))}", callback_data="toggle:anti_flood")], [InlineKeyboardButton(f"قفل لینک: {toggle(s.get('lock_links',0))}", callback_data="toggle:lock_links"), InlineKeyboardButton(f"قفل فوروارد: {toggle(s.get('lock_forward',0))}", callback_data="toggle:lock_forward")]])
+        markup = panel_footer([[InlineKeyboardButton(f"ضداسپم: {toggle(s.get('anti_spam',1))}", callback_data="toggle:anti_spam:security"), InlineKeyboardButton(f"ضدسیل: {toggle(s.get('anti_flood',1))}", callback_data="toggle:anti_flood:security")], [InlineKeyboardButton(f"قفل لینک: {toggle(s.get('lock_links',0))}", callback_data="toggle:lock_links:security"), InlineKeyboardButton(f"قفل فوروارد: {toggle(s.get('lock_forward',0))}", callback_data="toggle:lock_forward:security")]])
     elif section == "admins":
         text = panel_header("مدیران و دسترسی‌ها", update)
         markup = panel_footer([[InlineKeyboardButton("نمایش مدیران", callback_data="do:admins")], [InlineKeyboardButton("راهنمای دسترسی ربات", callback_data="do:permissions")]])
@@ -333,11 +333,13 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         if member.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER) and not is_owner(q.from_user.id):
             await q.answer("دسترسی مدیر لازم است.", show_alert=True)
             return
-        key = data.split(":",1)[1]
+        parts = data.split(":")
+        key = parts[1]
+        return_to = parts[2] if len(parts) > 2 and parts[2] in ("settings", "security") else "settings"
         s = settings(chat.id)
         set_setting(chat.id, key, 0 if s.get(key,0) else 1)
         fake = Update(update.update_id, callback_query=q)
-        await show_panel(fake, context, "settings")
+        await show_panel(fake, context, return_to)
         return
     if data.startswith("do:"):
         action = data.split(":",1)[1]
