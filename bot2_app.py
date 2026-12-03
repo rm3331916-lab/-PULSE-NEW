@@ -1049,9 +1049,16 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             await q.answer("این گزینه شناخته‌شده نیست.", show_alert=True)
             return
         await q.answer("وضعیت ذخیره شد.")
-        target = "speaker" if key.startswith("speaker_") else (
-            "locks:1" if key.startswith("lock_") else "settings:1"
-        )
+        lock_page = {
+            "lock_text": 1, "lock_photo": 1, "lock_animation": 1, "lock_contact": 1,
+            "lock_video": 2, "lock_audio": 2, "lock_music": 2, "lock_game": 2,
+            "lock_sticker": 3, "lock_document": 3, "lock_poll": 3, "lock_video_note": 3,
+            "lock_links": 4, "lock_forward": 4, "lock_voice": 4, "lock_location": 4,
+            "lock_username": 5, "lock_hashtag": 5, "lock_emoji": 5, "lock_inline": 5,
+        }
+        target = ("speaker" if key.startswith("speaker_") else
+                  f"locks:{lock_page[key]}" if key in lock_page else
+                  f"settings:{2 if key in ('media_edit_lock','clear_rank_on_leave','delete_on_kick','send_as_title') else 3 if key in ('poll_status','delete_poll_edits','return_invite','delete_bot_messages') else 1}")
         fake = Update(update.update_id, callback_query=q)
         await show_panel(fake, context, target)
         return
@@ -1517,11 +1524,11 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
         reason = "voice"
     if not reason and flags.get("lock_location", 0) and (msg.location or msg.venue):
         reason = "location"
-    if not reason and text and flags.get("lock_username", 0) and re.search(r"(?<!\\w)@[A-Za-z0-9_]{5,}", text):
+    if not reason and text and flags.get("lock_username", 0) and re.search(r"(?<!\w)@[A-Za-z0-9_]{5,}", text):
         reason = "username"
-    if not reason and text and flags.get("lock_hashtag", 0) and re.search(r"(?<!\\w)#[\\w]+", text):
+    if not reason and text and flags.get("lock_hashtag", 0) and re.search(r"(?<!\w)#[\w]+", text):
         reason = "hashtag"
-    if not reason and text and flags.get("lock_emoji", 0) and re.search(r"[\\U0001F300-\\U0001FAFF]", text):
+    if not reason and text and flags.get("lock_emoji", 0) and re.search(r"[\U0001F300-\U0001FAFF]", text):
         reason = "emoji"
     if not reason and s.get("anti_spam",1):
         lowered = text.casefold()
