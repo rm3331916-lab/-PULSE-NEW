@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import contextmanager
 import json
 import html
 import logging
@@ -83,11 +84,20 @@ def resolve_text_alias(value: str):
 
 
 # SQLite operations are deliberately small and local. No network calls are made here.
-def db() -> sqlite3.Connection:
+@contextmanager
+def db():
+    """Open one SQLite connection per operation and always close it."""
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(DB_PATH, timeout=5)
     conn.row_factory = sqlite3.Row
-    return conn
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 def init_db() -> None:
     with db() as c:
