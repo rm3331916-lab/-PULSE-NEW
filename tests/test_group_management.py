@@ -48,7 +48,7 @@ class GroupManagementTests(unittest.TestCase):
 
     def test_profanity_detection_matches_whole_words_only(self):
         self.assertTrue(contains_profanity("این یک واژه بی‌شرف است"))
-        self.assertTrue(contains_profanity("این متن حرامزاده است"))
+        self.assertTrue(contains_profanity("این متن حرومزاده است"))
         self.assertFalse(contains_profanity("گوهری زیبا"))
         self.assertFalse(contains_profanity("گفتگو درباره گروه"))
 
