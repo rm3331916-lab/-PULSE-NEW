@@ -356,11 +356,15 @@ async def render_stats(chat_id: int, actor, context: ContextTypes.DEFAULT_TYPE,
             f"GROUP BY user_id,username,full_name ORDER BY messages DESC,user_id LIMIT 3",
             params).fetchall()
         weekdays = []
+        weekly_user_days = []
         if view == "weekly":
             day_rows = c.execute(
                 f"SELECT activity_date,SUM(messages) AS messages FROM daily_user_activity "
                 f"WHERE {clause} GROUP BY activity_date ORDER BY activity_date", params).fetchall()
             weekdays = [(datetime.fromisoformat(r["activity_date"]).weekday(),r["messages"]) for r in day_rows]
+            weekly_user_days = c.execute(
+                f"SELECT user_id,activity_date,SUM(messages) AS messages FROM daily_user_activity "
+                f"WHERE {clause} GROUP BY user_id,activity_date", params).fetchall()
         if view == "home":
             day = today.isoformat()
             summary = c.execute(
@@ -396,6 +400,18 @@ async def render_stats(chat_id: int, actor, context: ContextTypes.DEFAULT_TYPE,
         day_map = {d:n for d,n in weekdays}
         for day in [5,6,0,1,2,3,4]:
             body += f"\n{WEEKDAY_FA[day]}: {day_map.get(day,0)} پیام"
+        detail_map = {}
+        for item in weekly_user_days:
+            detail_map.setdefault(item["user_id"], {})[datetime.fromisoformat(item["activity_date"]).weekday()] = item["messages"]
+        body += "\n\n<b>فعالیت هفتگی اعضا</b>"
+        if not rows:
+            body += "\nهنوز فعالیتی ثبت نشده است."
+        for rank, member_row in enumerate(rows, page*10+1):
+            name = html.escape(member_row["full_name"] or member_row["username"] or str(member_row["user_id"]))
+            day_counts = detail_map.get(member_row["user_id"], {})
+            details = "، ".join(f"{WEEKDAY_FA[d]} {count}" for d,count in sorted(day_counts.items()))
+            body += f'\n{rank}. <a href="tg://user?id={member_row["user_id"]}">{name}</a> — {member_row["messages"]} پیام'
+            if details: body += f"\n   {details}"
     else:
         body += f"پیام‌ها: <b>{summary['messages']}</b>\nاعضای فعال: <b>{summary['users']}</b>"
         if start: body += f"\nبازه: {start}"
