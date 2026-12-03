@@ -22,7 +22,7 @@ from telegram import (
 from telegram.constants import ChatMemberStatus, ChatType
 from telegram.error import BadRequest, Forbidden, TelegramError
 from telegram.ext import (
-    Application, CallbackQueryHandler, CommandHandler, ContextTypes,
+    Application, ApplicationHandlerStop, CallbackQueryHandler, CommandHandler, ContextTypes,
     MessageHandler, filters,
 )
 
@@ -1091,6 +1091,19 @@ async def cached_admin_ids(chat_id: int, bot) -> set[int]:
     ADMIN_CACHE[chat_id] = (now, ids)
     return ids
 
+async def preinstall_gate(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    chat, user, message = update.effective_chat, update.effective_user, update.effective_message
+    if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+        return
+    if await is_group_installed(chat.id):
+        return
+    if user and is_owner(user.id) and message and message.text:
+        raw = normalize_text_command(message.text)
+        if raw == "نصب" or raw.startswith("/install"):
+            return
+    # Before installation or after expiry, the bot remains silent in this group.
+    raise ApplicationHandlerStop
+
 async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     msg, chat, user = update.effective_message, update.effective_chat, update.effective_user
     if not msg or not chat or not user or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
@@ -1270,6 +1283,10 @@ async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE)
 def register_handlers(application: Application) -> None:
     """Attach all group-management features to the one shared Telegram application."""
     init_db()
+    application.add_handler(
+        MessageHandler(filters.ALL, preinstall_gate),
+        group=-3,
+    )
     application.add_handler(
         MessageHandler(filters.ALL & ~filters.StatusUpdate.ALL, moderation_handler),
         group=-2,
