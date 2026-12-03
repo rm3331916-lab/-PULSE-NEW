@@ -594,6 +594,9 @@ async def group_panel_command(update: Update, context: ContextTypes.DEFAULT_TYPE
     await send_panel(update, context, "home")
 
 async def group_panel_text_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    msg = update.effective_message
+    if not msg or normalize_group_shortcut(msg.text or "") not in ("پنل", "پنل مدیریت"):
+        return
     if not await require_permission(update, context, "manage"):
         return
     await send_panel(update, context, "home")
@@ -1301,7 +1304,7 @@ def register_management_handlers(app: Application, db_path: str) -> None:
     # Dedicated Persian panel shortcut runs before the catch-all group message handler.
     # Same handler group ensures a panel message is processed only once.
     panel_text = filters.ChatType.GROUPS & filters.TEXT & filters.Regex(
-        re.compile(r"^\s*پنل(?:\s+مدیریت)?[؟?!،,.…]*\s*$")
+        re.compile(r"پنل")
     )
     app.add_handler(MessageHandler(panel_text, group_panel_text_command), group=-3)
     app.add_handler(MessageHandler(filters.ChatType.GROUPS & filters.ALL & ~filters.StatusUpdate.ALL,
