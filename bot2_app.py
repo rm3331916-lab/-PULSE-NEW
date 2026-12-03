@@ -871,7 +871,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                         "WHERE w.chat_id=? AND w.count>0 ORDER BY w.count DESC LIMIT 40",
                         (chat.id,),
                     ).fetchall()
-                body = "لیست اخطار\\n" + ("\\n".join(
+                body = "لیست اخطار\n" + ("\n".join(
                     f"• {r['full_name'] or r['username'] or r['user_id']} — {r['count']} اخطار"
                     for r in rows) or "اخطاری ثبت نشده است.")
             else:
@@ -881,7 +881,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 try:
                     group = await context.bot.get_chat(chat.id)
                     invite_link = getattr(group, "invite_link", None) or await context.bot.export_chat_invite_link(chat.id)
-                    body = "لینک دعوت گروه:\\n" + invite_link
+                    body = "لینک دعوت گروه:\n" + invite_link
                 except TelegramError:
                     body = "ساخت لینک دعوت ممکن نشد؛ دسترسی مدیریت لینک‌ها را بررسی کن."
             else:
@@ -891,8 +891,8 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 try:
                     group = await context.bot.get_chat(chat.id)
                     count = await context.bot.get_chat_member_count(chat.id)
-                    body = (f"نام گروه: {group.title or '---'}\\nشناسه گروه: {chat.id}\\n"
-                            f"نوع گروه: {chat.type}\\nتعداد اعضا: {count}")
+                    body = (f"نام گروه: {group.title or '---'}\nشناسه گروه: {chat.id}\n"
+                            f"نوع گروه: {chat.type}\nتعداد اعضا: {count}")
                 except TelegramError:
                     body = "دریافت اطلاعات گروه ممکن نشد."
             else:
