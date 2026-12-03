@@ -200,6 +200,30 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     await update.effective_message.reply_text(panel_header("مرکز مدیریت PULSE", update, "بخش موردنظر را انتخاب کن."), reply_markup=main_keyboard(bool(user and is_owner(user.id))), parse_mode="HTML")
 
+HELP_PAGES = [
+    ("شروع و راه‌اندازی", "ربات را به گروه اضافه کن و از بخش مدیران تلگرام، آن را مدیر کن. برای حذف پیام‌ها و محدودکردن اعضا، مجوزهای مربوط را فعال کن.\n\nبعد از نصب، در گروه «پنل» را بفرست و بخش موردنظرت را با دکمه‌ها باز کن."),
+    ("مدیریت اعضا", "برای اخطار، سکوت، رفع سکوت، مسدودسازی یا اخراج، روی پیام همان عضو ریپلای کن و دستور مربوط را بفرست.\n\nنمونه‌ها:\n• /warn — ثبت اخطار\n• /mute 10 — محدودیت ۱۰ دقیقه‌ای\n• /unmute — برداشتن محدودیت\n• /ban — مسدودسازی\n• /kick — اخراج\n• /unban 123456 — رفع مسدودی با شناسه عددی"),
+    ("خوشامدگویی و فیلتر", "برای روشن‌کردن خوشامدگویی /welcome on و برای خاموش‌کردن /welcome off را بفرست.\n\nساخت پاسخ خودکار:\n/filter کلمه | پاسخ\nمثال: /filter سلام | سلام، خوش اومدی!\nبرای دیدن فیلترها /filters و برای حذف /unfilter کلمه را بفرست."),
+    ("امنیت، بازی و صدا", "در پنل امنیت، دکمه‌های ضداسپم، ضدسیل، قفل لینک و قفل فوروارد را روشن یا خاموش کن؛ وضعیت روی خود دکمه دیده می‌شود.\n\nبرای بازی /truthdare را بفرست و مراحل را در همان پیام دنبال کن.\n\nبرای صدای PULSE ACCOUNT، ویس‌چت را فعال و حساب صوتی را عضو گروه کن؛ سپس /voicetest را بفرست. برای توقف /voicestop را اجرا کن.")
+]
+def help_keyboard(page: int) -> InlineKeyboardMarkup:
+    row = []
+    if page > 0:
+        row.append(InlineKeyboardButton("قبلی", callback_data=f"help:{page - 1}"))
+    if page < len(HELP_PAGES) - 1:
+        row.append(InlineKeyboardButton("بعدی", callback_data=f"help:{page + 1}"))
+    rows = [row] if row else []
+    rows.append([InlineKeyboardButton("بستن", callback_data="help:close")])
+    return InlineKeyboardMarkup(rows)
+def help_page_text(page: int, user) -> str:
+    title, body = HELP_PAGES[page]
+    name = html.escape(user.full_name if user else "کاربر")
+    uid = user.id if user else 0
+    return (f"<b>راهنمای PULSE | صفحه {page + 1} از {len(HELP_PAGES)} — {html.escape(title)}</b>\n"
+            f"درخواست توسط: <a href=\"tg://user?id={uid}\">{name}</a>\n\n{html.escape(body)}")
+async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await update.effective_message.reply_text(help_page_text(0, update.effective_user), reply_markup=help_keyboard(0), parse_mode="HTML", disable_web_page_preview=True)
+
 async def ping(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.effective_message.reply_text("PULSE BOT 2: اتصال برقرار است.")
 
