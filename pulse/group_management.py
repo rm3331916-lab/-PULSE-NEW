@@ -106,12 +106,32 @@ def init_management_db(path: str) -> None:
           chat_id INTEGER NOT NULL, message_id INTEGER NOT NULL, owner_id INTEGER NOT NULL,
           expires_at TEXT NOT NULL, PRIMARY KEY(chat_id,message_id)
         );
+        CREATE TABLE IF NOT EXISTS bot2_installed_groups(
+          chat_id INTEGER PRIMARY KEY, title TEXT NOT NULL DEFAULT '',
+          installed_by INTEGER NOT NULL, installed_at TEXT NOT NULL
+        );
         """)
         c.commit()
 
 
 def now_utc() -> datetime:
     return datetime.now(timezone.utc)
+
+def install_group(path: str, chat_id: int, title: str, owner_id: int) -> None:
+    with connect(path) as c:
+        c.execute(
+            "INSERT INTO bot2_installed_groups(chat_id,title,installed_by,installed_at) VALUES(?,?,?,?) "
+            "ON CONFLICT(chat_id) DO UPDATE SET title=excluded.title,installed_by=excluded.installed_by,installed_at=excluded.installed_at",
+            (chat_id, title or "", owner_id, now_utc().isoformat()),
+        )
+        c.commit()
+
+
+def is_group_installed(path: str, chat_id: int) -> bool:
+    with connect(path) as c:
+        row = c.execute("SELECT 1 FROM bot2_installed_groups WHERE chat_id=?", (chat_id,)).fetchone()
+    return row is not None
+
 
 def register_panel_session(path: str, chat_id: int, message_id: int, owner_id: int) -> str:
     expires = (now_utc() + timedelta(minutes=3)).isoformat()
@@ -485,7 +505,8 @@ async def send_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, page: s
     opener = update.effective_user
     if opener:
         display_name = html.escape(opener.full_name or "مدیر")
-        header = f'<a href="tg://user?id={opener.id}">{display_name}</a>'
+        username = f" (@{html.escape(opener.username)})" if opener.username else ""
+        header = f'<a href="tg://user?id={opener.id}">{display_name}{username}</a>'
         text = f"{header}\n\n{text}"
     if edit and update.callback_query:
         await update.callback_query.edit_message_text(text, reply_markup=markup, parse_mode="HTML")
@@ -698,9 +719,17 @@ async def moderation_and_text_handler(update: Update, context: ContextTypes.DEFA
     if msg.text and msg.text.startswith("/"):
         return
     path=context.application.bot_data["bot2_management_db"]
+    raw=(msg.text or "").strip()
+    if raw == "نصب":
+        if user.id != OWNER_ID:
+            await msg.reply_text("نصب ربات در گروه فقط توسط مالک ربات انجام می‌شود.")
+            return
+        install_group(path, chat.id, chat.title or "", user.id)
+        group_controls(path, chat.id)
+        await msg.reply_text("ربات در این گروه نصب و فعال شد. نظارت و مدیریت پیام‌ها برقرار است.")
+        return
     kind=message_kind(msg)
     await record_user_message(path,msg,kind)
-    raw=(msg.text or "").strip()
     if not user.is_bot and raw:
         # Friendly replies to short, direct calls addressed to the bot.
         if is_bot_call(raw):
@@ -821,8 +850,9 @@ async def moderation_and_text_handler(update: Update, context: ContextTypes.DEFA
                     except TelegramError:
                         await msg.reply_text("عملیات انجام نشد؛ سطح دسترسی ربات را بررسی کنید.")
             return
-        if raw=="نصب بات":
-            await send_panel(update,context,"subscription")
+        if raw=="اشتراک":
+            if await permitted(context,path,chat.id,user.id,"settings"):
+                await send_panel(update,context,"subscription")
             return
     if user.is_bot or await is_admin(context,chat.id,user.id):
         return

@@ -5,6 +5,7 @@ from pathlib import Path
 from pulse.group_management import (
     init_management_db, group_controls, set_control, parse_mute_duration,
     contains_profanity, register_panel_session, get_panel_session, touch_panel_session,
+    install_group, is_group_installed,
 )
 
 
@@ -62,6 +63,14 @@ class GroupManagementTests(unittest.TestCase):
             refreshed = touch_panel_session(path, -100123, 77, 42)
             self.assertNotEqual(first, refreshed)
             self.assertEqual(get_panel_session(path, -100123, 77)["expires_at"], refreshed)
+
+    def test_group_install_is_owner_recorded(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / "bot2.sqlite3")
+            init_management_db(path)
+            self.assertFalse(is_group_installed(path, -100321))
+            install_group(path, -100321, "گروه آزمایشی", 42)
+            self.assertTrue(is_group_installed(path, -100321))
 
     def test_unknown_control_is_ignored(self):
         with tempfile.TemporaryDirectory() as directory:
