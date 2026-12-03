@@ -289,6 +289,13 @@ async def show_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                     target = None
     if not target:
         target = actor
+    try:
+        current_member = await context.bot.get_chat_member(chat.id, target.id)
+        target = current_member.user
+    except TelegramError:
+        if target.id != actor.id:
+            await msg.reply_text("اطلاعات این کاربر در گروه پیدا نشد. روی پیام خودش ریپلای کن و «آیدی» را بفرست.")
+            return
 
     today = stats_today().isoformat()
     with db() as c:
@@ -309,20 +316,16 @@ async def show_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             (chat.id, target.id)
         ).fetchone()
     rank = next((i for i, row in enumerate(rank_rows, 1) if row["user_id"] == target.id), None)
-    try:
-        member = await context.bot.get_chat_member(chat.id, target.id)
-        status_map = {
-            ChatMemberStatus.OWNER: "مالک گروه",
-            ChatMemberStatus.ADMINISTRATOR: "مدیر",
-            ChatMemberStatus.MEMBER: "فرد عادی",
-            ChatMemberStatus.RESTRICTED: "محدودشده",
-            ChatMemberStatus.LEFT: "خارج‌شده",
-            ChatMemberStatus.BANNED: "مسدودشده",
-        }
-        role = status_map.get(member.status, "نامشخص")
-        custom_title = getattr(member, "custom_title", None) or "---"
-    except TelegramError:
-        role, custom_title = "نامشخص", "---"
+    status_map = {
+        ChatMemberStatus.OWNER: "مالک گروه",
+        ChatMemberStatus.ADMINISTRATOR: "مدیر",
+        ChatMemberStatus.MEMBER: "فرد عادی",
+        ChatMemberStatus.RESTRICTED: "محدودشده",
+        ChatMemberStatus.LEFT: "خارج‌شده",
+        ChatMemberStatus.BANNED: "مسدودشده",
+    }
+    role = status_map.get(current_member.status, "نامشخص")
+    custom_title = getattr(current_member, "custom_title", None) or "---"
 
     name = html.escape(target.full_name or "کاربر")
     body = (
