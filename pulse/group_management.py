@@ -19,7 +19,7 @@ from telegram.ext import (
     ContextTypes, MessageHandler, filters,
 )
 
-OWNER_ID = int(os.getenv("BOT2_OWNER_ID", "7361198009"))
+OWNER_ID = int(os.getenv("OWNER_ID") or os.getenv("BOT2_OWNER_ID") or "0")
 PERMISSIONS = ("manage", "moderate", "settings", "links", "cleanup", "stats", "invite")
 PERMISSION_LABELS = {
     "manage": "مدیریت", "moderate": "مدیریت کاربران", "settings": "تنظیمات",
@@ -92,12 +92,79 @@ def init_management_db(path: str) -> None:
           id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL,
           actor_id INTEGER, action TEXT NOT NULL, target_id INTEGER, created_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS bot2_panel_sessions(
+          chat_id INTEGER NOT NULL, message_id INTEGER NOT NULL, owner_id INTEGER NOT NULL,
+          expires_at TEXT NOT NULL, PRIMARY KEY(chat_id,message_id)
+        );
         """)
         c.commit()
 
 
 def now_utc() -> datetime:
     return datetime.now(timezone.utc)
+
+def register_panel_session(path: str, chat_id: int, message_id: int, owner_id: int) -> str:
+    expires = (now_utc() + timedelta(minutes=3)).isoformat()
+    with connect(path) as c:
+        c.execute(
+            "INSERT INTO bot2_panel_sessions(chat_id,message_id,owner_id,expires_at) VALUES(?,?,?,?) "
+            "ON CONFLICT(chat_id,message_id) DO UPDATE SET owner_id=excluded.owner_id,expires_at=excluded.expires_at",
+            (chat_id, message_id, owner_id, expires),
+        )
+        c.commit()
+    return expires
+
+
+def get_panel_session(path: str, chat_id: int, message_id: int):
+    with connect(path) as c:
+        row = c.execute(
+            "SELECT owner_id,expires_at FROM bot2_panel_sessions WHERE chat_id=? AND message_id=?",
+            (chat_id, message_id),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def touch_panel_session(path: str, chat_id: int, message_id: int, owner_id: int) -> str:
+    expires = (now_utc() + timedelta(minutes=3)).isoformat()
+    with connect(path) as c:
+        c.execute(
+            "UPDATE bot2_panel_sessions SET expires_at=? WHERE chat_id=? AND message_id=? AND owner_id=?",
+            (expires, chat_id, message_id, owner_id),
+        )
+        c.commit()
+    return expires
+
+
+async def expire_panel_after(application: Application, path: str, chat_id: int,
+                             message_id: int, owner_id: int, expires_at: str) -> None:
+    try:
+        delay = max(0.0, (datetime.fromisoformat(expires_at) - now_utc()).total_seconds())
+        await __import__("asyncio").sleep(delay)
+        session = get_panel_session(path, chat_id, message_id)
+        if not session or int(session["owner_id"]) != owner_id or session["expires_at"] != expires_at:
+            return
+        try:
+            await application.bot.edit_message_text(
+                chat_id=chat_id, message_id=message_id,
+                text="این پنل پس از سه دقیقه بی‌فعالیتی بسته شد."
+            )
+        except TelegramError:
+            pass
+        with connect(path) as c:
+            c.execute("DELETE FROM bot2_panel_sessions WHERE chat_id=? AND message_id=?",
+                      (chat_id, message_id))
+            c.commit()
+    except Exception:
+        return
+
+
+def schedule_panel_expiry(context: ContextTypes.DEFAULT_TYPE, path: str, chat_id: int,
+                           message_id: int, owner_id: int, expires_at: str) -> None:
+    context.application.create_task(
+        expire_panel_after(context.application, path, chat_id, message_id, owner_id, expires_at),
+        name=f"panel-expiry-{chat_id}-{message_id}",
+    )
+
 
 
 def group_controls(path: str, chat_id: int) -> dict:
@@ -203,7 +270,7 @@ async def send_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, page: s
     gid = chat.id
     s = group_controls(path, gid) if chat.type in (ChatType.GROUP, ChatType.SUPERGROUP) else {}
     if page == "home":
-        text, markup = "『𓆩 ★ پنل مدیریت PULSE BOT 2 ★ 𓆪』", home_markup()
+        text, markup = "پنل مدیریت", home_markup()
     elif page == "settings":
         text = (
             "𓆩 تنظیمات گروه 𓆪\n"
@@ -405,10 +472,18 @@ async def send_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, page: s
                          [button("بازگشت","gm:home")],close_row()])
     else:
         text, markup = "بخش پیدا نشد.", keyboard([[button("بازگشت","gm:home")]])
+    opener = update.effective_user
+    if opener:
+        display_name = html.escape(opener.full_name or "مدیر")
+        header = f'<a href="tg://user?id={opener.id}">{display_name}</a>'
+        text = f"{header}\\n\\n{text}"
     if edit and update.callback_query:
-        await update.callback_query.edit_message_text(text, reply_markup=markup)
+        await update.callback_query.edit_message_text(text, reply_markup=markup, parse_mode="HTML")
     elif update.effective_message:
-        await update.effective_message.reply_text(text, reply_markup=markup)
+        sent = await update.effective_message.reply_text(text, reply_markup=markup, parse_mode="HTML")
+        if opener:
+            expires = register_panel_session(path, gid, sent.message_id, opener.id)
+            schedule_panel_expiry(context, path, gid, sent.message_id, opener.id, expires)
 
 
 async def group_stats_text(path: str, chat_id: int, period: str) -> str:
@@ -625,7 +700,7 @@ async def moderation_and_text_handler(update: Update, context: ContextTypes.DEFA
         # Persian text shortcuts for PULSE BOT 2 (ordinary group messages).
         # Normalize Arabic Yeh/Kaf and half-spaces so common keyboard variants work.
         shortcut = raw.translate(str.maketrans({"ي":"ی", "ك":"ک"}))
-        shortcut = re.sub(r"\\s+", " ", shortcut.replace("\u200c", " ")).strip()
+        shortcut = re.sub(r"\s+", " ", shortcut.replace("\u200c", " ")).strip()
         if shortcut in ("پنل", "پنل مدیریت"):
             if await permitted(context,path,chat.id,user.id,"manage"):
                 await send_panel(update,context,"home")
@@ -893,10 +968,42 @@ async def management_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     if not chat: return
     path=context.application.bot_data["bot2_management_db"]
     data=q.data.split(":")
-    if data[1]=="close":
-        await q.answer()
-        await q.edit_message_text("『𓆩 ★ پنل مدیریت بسته شد ★ 𓆪』")
+    session = get_panel_session(path, chat.id, q.message.message_id)
+    if not session:
+        await q.answer("این پنل دیگر فعال نیست.", show_alert=True)
+        try:
+            await q.edit_message_reply_markup(reply_markup=None)
+        except TelegramError:
+            pass
         return
+    if int(session["owner_id"]) != q.from_user.id:
+        await q.answer("این پنل فقط برای مدیر بازکننده قابل استفاده است.", show_alert=True)
+        return
+    try:
+        expired = datetime.fromisoformat(session["expires_at"]) <= now_utc()
+    except (TypeError, ValueError):
+        expired = True
+    if expired:
+        with connect(path) as c:
+            c.execute("DELETE FROM bot2_panel_sessions WHERE chat_id=? AND message_id=?",
+                      (chat.id, q.message.message_id))
+            c.commit()
+        await q.answer("زمان این پنل تمام شده است. دوباره پنل را باز کنید.", show_alert=True)
+        try:
+            await q.edit_message_text("این پنل منقضی شده است.")
+        except TelegramError:
+            pass
+        return
+    if data[1]=="close":
+        with connect(path) as c:
+            c.execute("DELETE FROM bot2_panel_sessions WHERE chat_id=? AND message_id=?",
+                      (chat.id, q.message.message_id))
+            c.commit()
+        await q.answer()
+        await q.edit_message_text("پنل بسته شد.")
+        return
+    expires = touch_panel_session(path, chat.id, q.message.message_id, q.from_user.id)
+    schedule_panel_expiry(context, path, chat.id, q.message.message_id, q.from_user.id, expires)
     owner_only=data[1] in ("betrayal","betrayaltoggle","betrayalcount","betrayalwindow","betrayalaction","betrayalwarns","setbetrayal","permissions","permuser","permflip")
     if owner_only:
         permission = "manage"
