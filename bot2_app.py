@@ -197,14 +197,25 @@ def get_panel_flags(chat_id: int) -> dict:
     return {row["flag_key"]: int(row["enabled"]) for row in rows}
 
 def set_panel_flag(chat_id: int, key: str, enabled: int) -> None:
+    set_panel_value(chat_id, key, int(bool(enabled)))
+
+def set_panel_value(chat_id: int, key: str, value: int) -> None:
     ensure_group(chat_id)
     with db() as conn:
         conn.execute(
             "INSERT INTO panel_flags(chat_id,flag_key,enabled) VALUES(?,?,?) "
             "ON CONFLICT(chat_id,flag_key) DO UPDATE SET enabled=excluded.enabled,updated_at=CURRENT_TIMESTAMP",
-            (chat_id, key, int(bool(enabled))),
+            (chat_id, key, int(value)),
         )
         conn.commit()
+
+def action_mode_button(chat_id: int, key: str, label: str) -> InlineKeyboardButton:
+    names = ("حذف پیام", "سکوت ۵ دقیقه", "بن")
+    mode = get_panel_flags(chat_id).get("action_" + key, 0)
+    return InlineKeyboardButton(
+        fancy_button_label(f"{label}: {names[mode] if 0 <= mode < len(names) else names[0]}"),
+        callback_data=f"mode:{key}",
+    )
 
 def panel_flag_button(label: str, key: str, flags: dict) -> InlineKeyboardButton:
     return InlineKeyboardButton(
@@ -842,21 +853,34 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
         page = int(section.split(":")[-1]) if section.split(":")[-1].isdigit() else 1
         flags = get_panel_flags(gid) if chat.type in (ChatType.GROUP, ChatType.SUPERGROUP) else {}
         pages = {
-            1: [("متن", "lock_text"), ("عکس", "lock_photo"), ("گیف", "lock_animation"), ("مخاطب", "lock_contact")],
-            2: [("فیلم", "lock_video"), ("صدا", "lock_audio"), ("موزیک", "lock_music"), ("بازی", "lock_game")],
-            3: [("استیکر", "lock_sticker"), ("فایل", "lock_document"), ("نظرسنجی", "lock_poll"), ("یادداشت تصویری", "lock_video_note")],
-            4: [("لینک", "lock_links"), ("فوروارد", "lock_forward"), ("ویس", "lock_voice"), ("موقعیت", "lock_location")],
-            5: [("یوزرنیم", "lock_username"), ("هشتگ", "lock_hashtag"), ("ایموجی", "lock_emoji"), ("پیام اینلاین", "lock_inline")],
+            1: [("یوزرنیم", "lock_username"), ("هشتگ", "lock_hashtag")],
+            2: [("فارسی", "lock_persian"), ("انگلیسی", "lock_english"),
+                ("فحش", "lock_profanity"), ("موقعیت", "lock_location"), ("ایموجی", "lock_emoji")],
+            3: [("متن", "lock_text"), ("گیف", "lock_animation"),
+                ("مخاطب", "lock_contact"), ("عکس", "lock_photo")],
+            4: [("فیلم", "lock_video"), ("صدا", "lock_audio"),
+                ("موزیک", "lock_music"), ("بازی", "lock_game")],
+            5: [("استیکر", "lock_sticker"), ("فایل", "lock_document"),
+                ("اینلاین", "lock_inline"), ("سلفی/ویدئوی گرد", "lock_selfie")],
         }
         entries = pages.get(page, pages[1])
         rows = [[panel_flag_button(label, key, {**flags, **s}) for label, key in entries[i:i+2]]
                 for i in range(0, len(entries), 2)]
+        if page == 4:
+            rows.extend([
+                [panel_flag_button("قفل لینک", "lock_links", {**flags, **s}),
+                 action_mode_button(gid, "link", "حالت لینک")],
+                [panel_flag_button("قفل فوروارد", "lock_forward", {**flags, **s}),
+                 action_mode_button(gid, "forward", "حالت فوروارد")],
+            ])
         nav = []
         if page > 1: nav.append(InlineKeyboardButton(fancy_button_label("صفحه قبل"), callback_data=f"panel:locks:{page-1}"))
         if page < 5: nav.append(InlineKeyboardButton(fancy_button_label("صفحه بعد"), callback_data=f"panel:locks:{page+1}"))
         if nav: rows.append(nav)
         text = panel_header(f"قفل‌ها | صفحه {page}", update,
-            "قفل‌های رسانه‌ای و لینک/فوروارد به کنترل پیام متصل می‌شوند. گزینه‌های متنی خاص مثل زبان، هشتگ و ایموجی نیازمند تکمیل قواعد جداگانه‌اند.")
+            "قفل‌های رسانه‌ای، متن، زبان، یوزرنیم، هشتگ و موقعیت به بررسی پیام‌ها متصل‌اند. "
+            "حالت لینک و فوروارد بین حذف پیام، سکوت ۵ دقیقه‌ای و بن جابه‌جا می‌شود. "
+            "«سلفی/ویدئوی گرد» از نوع Video Note تلگرام استفاده می‌کند.")
         markup = panel_footer(rows)
     elif section.startswith("grouplocks:"):
         page = int(section.split(":")[-1]) if section.split(":")[-1].isdigit() else 1
@@ -1036,8 +1060,8 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             "delete_bot_messages", "speaker_auto_chat", "speaker_auto_mode", "speaker_reactive",
             "lock_text", "lock_photo", "lock_animation", "lock_contact", "lock_video",
             "lock_audio", "lock_music", "lock_game", "lock_sticker", "lock_document",
-            "lock_poll", "lock_video_note", "lock_voice", "lock_location",
-            "lock_username", "lock_hashtag", "lock_emoji", "lock_inline",
+            "lock_location", "lock_username", "lock_hashtag", "lock_emoji", "lock_inline",
+            "lock_persian", "lock_english", "lock_profanity", "lock_selfie",
         }
         if key in ("welcome", "anti_spam", "anti_flood", "lock_links", "lock_forward"):
             current = settings(chat.id).get(key, 0)
@@ -1050,17 +1074,33 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             return
         await q.answer("وضعیت ذخیره شد.")
         lock_page = {
-            "lock_text": 1, "lock_photo": 1, "lock_animation": 1, "lock_contact": 1,
-            "lock_video": 2, "lock_audio": 2, "lock_music": 2, "lock_game": 2,
-            "lock_sticker": 3, "lock_document": 3, "lock_poll": 3, "lock_video_note": 3,
-            "lock_links": 4, "lock_forward": 4, "lock_voice": 4, "lock_location": 4,
-            "lock_username": 5, "lock_hashtag": 5, "lock_emoji": 5, "lock_inline": 5,
+            "lock_username": 1, "lock_hashtag": 1,
+            "lock_persian": 2, "lock_english": 2, "lock_profanity": 2,
+            "lock_location": 2, "lock_emoji": 2,
+            "lock_text": 3, "lock_animation": 3, "lock_contact": 3, "lock_photo": 3,
+            "lock_video": 4, "lock_audio": 4, "lock_music": 4, "lock_game": 4,
+            "lock_sticker": 5, "lock_document": 5, "lock_inline": 5, "lock_selfie": 5,
+            "lock_links": 4, "lock_forward": 4,
         }
         target = ("speaker" if key.startswith("speaker_") else
                   f"locks:{lock_page[key]}" if key in lock_page else
                   f"settings:{2 if key in ('media_edit_lock','clear_rank_on_leave','delete_on_kick','send_as_title') else 3 if key in ('poll_status','delete_poll_edits','return_invite','delete_bot_messages') else 1}")
         fake = Update(update.update_id, callback_query=q)
         await show_panel(fake, context, target)
+        return
+    if data.startswith("mode:"):
+        if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+            await q.answer("این گزینه فقط داخل گروه قابل تغییر است.", show_alert=True)
+            return
+        key = data.split(":", 1)[1]
+        if key not in ("link", "forward"):
+            await q.answer("حالت نامعتبر است.", show_alert=True)
+            return
+        current = get_panel_flags(chat.id).get("action_" + key, 0)
+        set_panel_value(chat.id, "action_" + key, (current + 1) % 3)
+        await q.answer("حالت اقدام ذخیره شد.")
+        fake = Update(update.update_id, callback_query=q)
+        await show_panel(fake, context, "locks:4")
         return
     if data == "unsupported:grouplock":
         await q.answer("این قفل هنوز موتور اجرایی ندارد و فعال نشده است.", show_alert=True)
@@ -1414,6 +1454,12 @@ SPAM_PATTERNS = (
     re.compile(r"(?:crypto|casino|betting|giveaway|airdrop|double your money|free prize)", re.I),
 )
 
+# A small conservative Persian profanity matcher; administrators can expand this list in code.
+PERSIAN_PROFANITY = ("کص", "کسکش", "کیر", "جنده", "حرومزاده", "گوه")
+def contains_persian_profanity(value: str) -> bool:
+    normalized = re.sub(r"\\s+", "", value.casefold())
+    return any(term in normalized for term in PERSIAN_PROFANITY)
+
 async def cached_admin_ids(chat_id: int, bot) -> set[int]:
     now = time.monotonic()
     cached = ADMIN_CACHE.get(chat_id)
@@ -1506,7 +1552,7 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
         reason = "animation"
     if not reason and flags.get("lock_contact", 0) and msg.contact:
         reason = "contact"
-    if not reason and flags.get("lock_audio", 0) and (msg.audio or msg.voice):
+    if not reason and flags.get("lock_audio", 0) and msg.audio:
         reason = "audio"
     if not reason and flags.get("lock_music", 0) and msg.audio and (msg.audio.title or msg.audio.performer):
         reason = "music"
@@ -1516,14 +1562,18 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
         reason = "sticker"
     if not reason and flags.get("lock_document", 0) and msg.document:
         reason = "document"
-    if not reason and flags.get("lock_poll", 0) and msg.poll:
-        reason = "poll"
-    if not reason and flags.get("lock_video_note", 0) and msg.video_note:
-        reason = "video_note"
-    if not reason and flags.get("lock_voice", 0) and msg.voice:
-        reason = "voice"
+    if not reason and flags.get("lock_inline", 0) and msg.via_bot:
+        reason = "inline"
+    if not reason and flags.get("lock_selfie", 0) and msg.video_note:
+        reason = "selfie"
     if not reason and flags.get("lock_location", 0) and (msg.location or msg.venue):
         reason = "location"
+    if not reason and text and flags.get("lock_persian", 0) and re.search(r"[\\u0600-\\u06FF]", text):
+        reason = "persian"
+    if not reason and text and flags.get("lock_english", 0) and re.search(r"[A-Za-z]", text):
+        reason = "english"
+    if not reason and text and flags.get("lock_profanity", 0) and contains_persian_profanity(text):
+        reason = "profanity"
     if not reason and text and flags.get("lock_username", 0) and re.search(r"(?<!\w)@[A-Za-z0-9_]{5,}", text):
         reason = "username"
     if not reason and text and flags.get("lock_hashtag", 0) and re.search(r"(?<!\w)#[\w]+", text):
@@ -1551,17 +1601,19 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
                 try: await msg.reply_text(row["response"])
                 except TelegramError: pass
         return
+    action_mode = flags.get("action_" + reason, 0) if reason in ("link", "forward") else 0
     try:
         await msg.delete()
         with db() as c:
             c.execute("UPDATE activity SET deleted=deleted+1 WHERE chat_id=?", (chat.id,)); c.commit()
     except (Forbidden, BadRequest) as e:
         LOG.warning("Could not delete suspected %s message in %s: %s", reason, chat.id, e)
-        return
+        if action_mode == 0:
+            return
     except TelegramError as e:
         LOG.warning("Delete failed: %s", e)
-        return
-    # Flood mute is optional and short; do not ban automatically.
+        if action_mode == 0:
+            return
     if reason == "flood":
         try:
             until = datetime.now(timezone.utc)+timedelta(minutes=FLOOD_MUTE_MINUTES)
@@ -1569,6 +1621,18 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
                 permissions=ChatPermissions(can_send_messages=False),until_date=until)
         except TelegramError:
             pass
+    elif reason in ("link", "forward") and action_mode == 1:
+        try:
+            until = datetime.now(timezone.utc) + timedelta(minutes=5)
+            await context.bot.restrict_chat_member(chat.id, user.id,
+                permissions=ChatPermissions(can_send_messages=False), until_date=until)
+        except TelegramError as exc:
+            LOG.warning("Could not mute user for %s in %s: %s", reason, chat.id, exc)
+    elif reason in ("link", "forward") and action_mode == 2:
+        try:
+            await context.bot.ban_chat_member(chat.id, user.id)
+        except TelegramError as exc:
+            LOG.warning("Could not ban user for %s in %s: %s", reason, chat.id, exc)
 
 async def welcome_new_members(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     chat, msg = update.effective_chat, update.effective_message
