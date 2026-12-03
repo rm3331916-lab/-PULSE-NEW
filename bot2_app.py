@@ -198,12 +198,24 @@ async def is_group_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         return False
 
 async def is_group_installed(chat_id: int) -> bool:
-    with db() as c:
-        row = c.execute("SELECT expires_at FROM group_installations WHERE chat_id=?", (chat_id,)).fetchone()
-    if not row:
+    """Return whether either an installation or an owner-granted subscription is active."""
+    with db() as conn:
+        row = conn.execute(
+            "SELECT expires_at FROM group_installations WHERE chat_id=?", (chat_id,)
+        ).fetchone()
+        if row is None:
+            row = conn.execute(
+                "SELECT expires_at FROM subscriptions WHERE chat_id=? "
+                "AND plan NOT IN ('uninstalled', 'free')",
+                (chat_id,),
+            ).fetchone()
+    if not row or not row["expires_at"]:
         return False
     try:
-        return datetime.fromisoformat(row["expires_at"]) > datetime.now(timezone.utc)
+        expires_at = datetime.fromisoformat(row["expires_at"])
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        return expires_at > datetime.now(timezone.utc)
     except (TypeError, ValueError):
         return False
 
@@ -743,8 +755,6 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     if not q:
         return
     data = q.data or ""
-    if not data.startswith("install:plan:"):
-        await q.answer()
     if data.startswith("install:plan:"):
         chat = q.message.chat if q.message else None
         if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP) or not is_owner(q.from_user.id):
@@ -785,12 +795,14 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             await q.edit_message_text(f"اشتراک {plan} برای گروه ثبت شد و نصب فعال است. شناسه گروه: <code>{chat.id}</code>\nتاریخ پایان: {expiry.isoformat()}", parse_mode="HTML")
         return
     if data in ("panel:close", "help:close"):
+        await q.answer()
         if q.message: await q.message.delete()
         return
     if data.startswith("help:"):
         try: page = int(data.split(":", 1)[1])
         except ValueError: page = 0
         page = max(0, min(page, len(HELP_PAGES) - 1))
+        await q.answer()
         await q.edit_message_text(help_page_text(page, q.from_user), reply_markup=help_keyboard(page), parse_mode="HTML", disable_web_page_preview=True)
         return
     chat = q.message.chat if q.message else None
@@ -826,6 +838,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             except ValueError: page = 0
             if view not in ("today","yesterday","weekly","all","admins","members","top"):
                 view, page = "home", 0
+        await q.answer()
         body, markup, _ = await render_stats(chat.id, q.from_user, context, view, page)
         await q.edit_message_text(body, reply_markup=markup, parse_mode="HTML", disable_web_page_preview=True)
         return
@@ -834,7 +847,9 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         if chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
             member = await context.bot.get_chat_member(chat.id, q.from_user.id)
             if member.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER) and not is_owner(q.from_user.id):
+                await q.answer("فقط مدیران گروه اجازه استفاده از پنل را دارند.", show_alert=True)
                 return
+        await q.answer()
         fake = Update(update.update_id, callback_query=q)
         await show_panel(fake, context, section)
         return
@@ -850,6 +865,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         return_to = parts[2] if len(parts) > 2 and parts[2] in ("settings", "security") else "settings"
         s = settings(chat.id)
         set_setting(chat.id, key, 0 if s.get(key,0) else 1)
+        await q.answer()
         fake = Update(update.update_id, callback_query=q)
         await show_panel(fake, context, return_to)
         return
@@ -914,6 +930,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             body = "گروه‌های ثبت‌شده:\n" + ("\n".join(f"• {r['title'] or 'بدون عنوان'} — {r['chat_id']}" for r in rows) or "گروهی ثبت نشده است.")
         else:
             body = "درخواست ناشناخته."
+        await q.answer()
         title, sep, detail = body.partition("\n")
         actor = html.escape(q.from_user.full_name or "کاربر")
         panel_body = f'<b>{html.escape(title)}</b>\nدرخواست توسط: <a href="tg://user?id={q.from_user.id}">{actor}</a>'
@@ -1131,11 +1148,22 @@ async def grant_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     if len(context.args) < 2 or not context.args[0].lstrip("-").isdigit() or not context.args[1].isdigit():
         await update.effective_message.reply_text("فرمت: /grant CHAT_ID روز"); return
     chat_id, days = int(context.args[0]), max(1,min(int(context.args[1]),3650))
-    expiry = (datetime.now(timezone.utc)+timedelta(days=days)).isoformat()
+    now = datetime.now(timezone.utc)
+    expiry = (now + timedelta(days=days)).isoformat()
     with db() as c:
-        c.execute("INSERT INTO subscriptions(chat_id,plan,expires_at,updated_by) VALUES(?,?,?,?) "
-                  "ON CONFLICT(chat_id) DO UPDATE SET plan='premium',expires_at=excluded.expires_at,updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP",
-                  (chat_id,"premium",expiry,OWNER_ID)); c.commit()
+        c.execute(
+            "INSERT INTO subscriptions(chat_id,plan,expires_at,updated_by) VALUES(?,?,?,?) "
+            "ON CONFLICT(chat_id) DO UPDATE SET plan='premium',expires_at=excluded.expires_at,"
+            "updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP",
+            (chat_id, "premium", expiry, OWNER_ID),
+        )
+        c.execute(
+            "INSERT INTO group_installations(chat_id,plan,installed_at,expires_at,installed_by) "
+            "VALUES(?,?,?,?,?) ON CONFLICT(chat_id) DO UPDATE SET plan=excluded.plan,"
+            "installed_at=excluded.installed_at,expires_at=excluded.expires_at,installed_by=excluded.installed_by",
+            (chat_id, "premium", now.isoformat(), expiry, OWNER_ID),
+        )
+        c.commit()
     await update.effective_message.reply_text(f"اشتراک گروه {chat_id} برای {days} روز ثبت شد.")
 
 async def revoke_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1145,7 +1173,13 @@ async def revoke_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         await update.effective_message.reply_text("فرمت: /revoke CHAT_ID"); return
     gid = int(context.args[0])
     with db() as c:
-        c.execute("UPDATE subscriptions SET plan='free',expires_at=NULL,updated_by=? WHERE chat_id=?", (OWNER_ID,gid)); c.commit()
+        c.execute(
+            "UPDATE subscriptions SET plan='free',expires_at=NULL,updated_by=?,"
+            "updated_at=CURRENT_TIMESTAMP WHERE chat_id=?",
+            (OWNER_ID, gid),
+        )
+        c.execute("DELETE FROM group_installations WHERE chat_id=?", (gid,))
+        c.commit()
     await update.effective_message.reply_text(f"اشتراک ویژه گروه {gid} لغو شد.")
 
 SPAM_PATTERNS = (
