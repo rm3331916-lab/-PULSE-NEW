@@ -713,22 +713,6 @@ async def post_init(app: Application) -> None:
     await app.bot.set_my_commands(commands, scope=BotCommandScopeDefault())
     await app.bot.set_my_commands(commands, scope=BotCommandScopeAllGroupChats())
 
-def build_application(token: str) -> Application:
-    app = Application.builder().token(token).post_init(post_init).build()
-    # Moderation is registered in an earlier handler group so it runs before ordinary commands.
-    app.add_handler(MessageHandler(filters.ALL & ~filters.StatusUpdate.ALL, moderation_handler), group=-2)
-    app.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, welcome_new_members), group=-1)
-    handlers = [
-        ("start",start),("help",help_command),("ping",ping),("id",show_id),
-        ("panel",panel),("settings",settings_command),("security",security_command),
-        ("admins",admins_command),("permissions",permissions_command),("owner",owner_command),
-        ("support",support_command),("warn",warn_command),("mute",mute_command),
-        ("unmute",unmute_command),("ban",ban_command),("unban",unban_command),
-        ("kick",kick_command),("welcome",welcome_command),("filter",filter_command),
-        ("filters",filters_command),("unfilter",unfilter_command),("lock",lock_command),("report",report_command),("subscription",subscription_command),
-        ("grant",grant_command),("revoke",revoke_command),
-    ]
-
 async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     message = update.effective_message
     if not message or not message.text:
@@ -752,9 +736,25 @@ async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE)
     if callback:
         await callback(update, context)
 
+
+def build_application(token: str) -> Application:
+    app = Application.builder().token(token).post_init(post_init).build()
+    # Moderation is registered in an earlier handler group so it runs before ordinary commands.
+    app.add_handler(MessageHandler(filters.ALL & ~filters.StatusUpdate.ALL, moderation_handler), group=-2)
+    app.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, welcome_new_members), group=-1)
+    handlers = [
+        ("start",start),("help",help_command),("ping",ping),("id",show_id),
+        ("panel",panel),("settings",settings_command),("security",security_command),
+        ("admins",admins_command),("permissions",permissions_command),("owner",owner_command),
+        ("support",support_command),("warn",warn_command),("mute",mute_command),
+        ("unmute",unmute_command),("ban",ban_command),("unban",unban_command),
+        ("kick",kick_command),("welcome",welcome_command),("filter",filter_command),
+        ("filters",filters_command),("unfilter",unfilter_command),("lock",lock_command),("report",report_command),("subscription",subscription_command),
+        ("grant",grant_command),("revoke",revoke_command),
+    ]
     for name, callback in handlers:
         app.add_handler(CommandHandler(name,callback))
-    # Non-command text is ignored unless it exactly matches a known Persian alias.
+    # Non-command text is ignored unless it matches a known Persian alias.
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, text_command_alias))
     app.add_handler(CallbackQueryHandler(callback_handler))
     return app
