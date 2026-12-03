@@ -56,3 +56,21 @@ class PanelNavigationTests(unittest.TestCase):
         from bot2_app import panel_footer
         callbacks = [button.callback_data for row in panel_footer([]).inline_keyboard for button in row]
         self.assertIn("panel:close", callbacks)
+
+
+class WarningCommandAliasTests(unittest.TestCase):
+    def test_clear_warning_aliases(self):
+        from bot2_app import resolve_text_alias
+        self.assertEqual(resolve_text_alias("حذف اخطار"), ("clearwarn", []))
+        self.assertEqual(resolve_text_alias("لغو اخطار"), ("clearwarn", []))
+
+    def test_clearwarn_is_registered(self):
+        from bot2_app import clearwarn_command
+        self.assertTrue(callable(clearwarn_command))
+
+    def test_admin_denial_is_silent_by_contract(self):
+        import inspect
+        from bot2_app import require_admin
+        source = inspect.getsource(require_admin)
+        self.assertNotIn("reply_text", source)
+        self.assertNotIn("show_alert", source)
