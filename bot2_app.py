@@ -35,6 +35,38 @@ ADMIN_CACHE: dict[int, tuple[float, set[int]]] = {}
 REPEAT_ACTIVITY: dict[tuple[int, int], deque[str]] = defaultdict(deque)
 WELCOME_DEFAULT = "به گروه خوش آمدید، {name}."
 
+# Plain Persian text aliases are supported in groups alongside the existing /commands.
+PERSIAN_COMMAND_ALIASES = {
+    "شروع": "start", "راهنما": "help", "پنل": "panel",
+    "تنظیمات": "settings", "امنیت": "security", "مدیران": "admins",
+    "دسترسی": "permissions", "مالک": "owner", "پشتیبانی": "support",
+    "اخطار": "warn", "سکوت": "mute", "رفع سکوت": "unmute",
+    "مسدودسازی": "ban", "رفع مسدودی": "unban", "اخراج": "kick",
+    "خوشامدگویی": "welcome", "فیلتر": "filter", "فیلترها": "filters",
+    "حذف فیلتر": "unfilter", "قفل": "lock", "گزارش": "report",
+    "اشتراک": "subscription", "اتصال": "ping", "شناسه": "id",
+    "شناسه گروه": "id",
+}
+
+def normalize_text_command(value: str) -> str:
+    """Normalize common Arabic/Persian keyboard variants and whitespace."""
+    value = value.replace("ي", "ی").replace("ك", "ک")
+    value = value.replace("\u200c", " ")
+    return " ".join(value.strip().split()).casefold()
+
+def resolve_text_alias(value: str):
+    """Return (command_name, args) for a plain-text alias, or None."""
+    normalized = normalize_text_command(value)
+    for alias in sorted(PERSIAN_COMMAND_ALIASES, key=len, reverse=True):
+        key = normalize_text_command(alias)
+        if normalized == key:
+            return PERSIAN_COMMAND_ALIASES[alias], []
+        if normalized.startswith(key + " "):
+            remainder = normalized[len(key):].strip()
+            return PERSIAN_COMMAND_ALIASES[alias], remainder.split()
+    return None
+
+
 # SQLite operations are deliberately small and local. No network calls are made here.
 def db() -> sqlite3.Connection:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -501,7 +533,7 @@ async def lock_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         await update.effective_message.reply_text("فرمت: /lock links|forward|flood on|off")
         return
     target, mode = context.args[0].lower(), context.args[1].lower()
-    keys = {"links":"lock_links","forward":"lock_forward","flood":"anti_flood"}
+    keys = {"links":"lock_links","forward":"lock_forward","flood":"anti_flood","لینک":"lock_links","فوروارد":"lock_forward","سیل":"anti_flood"}
     if target not in keys or mode not in ("on","off","روشن","خاموش"):
         await update.effective_message.reply_text("فرمت: /lock links|forward|flood on|off")
         return
@@ -681,6 +713,30 @@ async def post_init(app: Application) -> None:
     await app.bot.set_my_commands(commands, scope=BotCommandScopeDefault())
     await app.bot.set_my_commands(commands, scope=BotCommandScopeAllGroupChats())
 
+async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    message = update.effective_message
+    if not message or not message.text:
+        return
+    resolved = resolve_text_alias(message.text)
+    if not resolved:
+        return
+    command_name, args = resolved
+    context._args = args
+    callbacks = {
+        "start": start, "help": help_command, "ping": ping, "id": show_id,
+        "panel": panel, "settings": settings_command, "security": security_command,
+        "admins": admins_command, "permissions": permissions_command, "owner": owner_command,
+        "support": support_command, "warn": warn_command, "mute": mute_command,
+        "unmute": unmute_command, "ban": ban_command, "unban": unban_command,
+        "kick": kick_command, "welcome": welcome_command, "filter": filter_command,
+        "filters": filters_command, "unfilter": unfilter_command, "lock": lock_command,
+        "report": report_command, "subscription": subscription_command,
+    }
+    callback = callbacks.get(command_name)
+    if callback:
+        await callback(update, context)
+
+
 def build_application(token: str) -> Application:
     app = Application.builder().token(token).post_init(post_init).build()
     # Moderation is registered in an earlier handler group so it runs before ordinary commands.
@@ -698,6 +754,8 @@ def build_application(token: str) -> Application:
     ]
     for name, callback in handlers:
         app.add_handler(CommandHandler(name,callback))
+    # Non-command text is ignored unless it matches a known Persian alias.
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, text_command_alias))
     app.add_handler(CallbackQueryHandler(callback_handler))
     return app
 
