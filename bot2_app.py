@@ -248,10 +248,11 @@ async def security_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 async def admins_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if await require_admin(update, context): await show_panel(update, context, "admins")
 async def permissions_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await show_panel(update, context, "admins")
+    if await require_admin(update, context):
+        await show_panel(update, context, "admins")
 async def owner_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.effective_user or not is_owner(update.effective_user.id):
-        await update.effective_message.reply_text("این بخش فقط برای مالک ربات است."); return
+        return
     await show_panel(update, context, "owner")
 async def support_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await show_panel(update, context, "support")
