@@ -175,5 +175,33 @@ class PanelSettingsRegressionTests(unittest.IsolatedAsyncioTestCase):
         callbacks = await PanelLayoutRegressionTests()._callbacks_for("grouplocks:1")
         self.assertIn("unsupported:grouplock", callbacks)
 
+
+
+class ChannelMembershipGateTests(unittest.IsolatedAsyncioTestCase):
+    async def _run_gate(self, text):
+        update = SimpleNamespace(
+            effective_chat=SimpleNamespace(id=-100123, type=bot2_app.ChatType.SUPERGROUP),
+            effective_user=SimpleNamespace(id=77),
+            effective_message=SimpleNamespace(text=text, reply_text=AsyncMock()),
+        )
+        bot_api = SimpleNamespace(
+            get_chat_member=AsyncMock(return_value=SimpleNamespace(status=bot2_app.ChatMemberStatus.ADMINISTRATOR))
+        )
+        context = SimpleNamespace(bot=bot_api)
+        with patch("bot2_app.is_group_installed", new_callable=AsyncMock, return_value=True), \\
+             patch("bot2_app.is_channel_member", new_callable=AsyncMock, return_value=True) as channel_check:
+            await bot2_app.preinstall_gate(update, context)
+        return channel_check
+
+    async def test_game_voice_and_basic_commands_do_not_require_channel_membership(self):
+        for command in ("/truthdare", "/voicetest", "/voicestop", "/groupid", "/help", "راهنما", "/ping", "/id"):
+            channel_check = await self._run_gate(command)
+            channel_check.assert_not_awaited()
+
+    async def test_management_commands_require_channel_membership(self):
+        for command in ("/warn 123", "/panel", "اخطار 123", "پنل"):
+            channel_check = await self._run_gate(command)
+            channel_check.assert_awaited_once()
+
 if __name__ == "__main__":
     unittest.main()
