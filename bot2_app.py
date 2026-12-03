@@ -24,7 +24,7 @@ from telegram.ext import (
     MessageHandler, filters,
 )
 
-OWNER_ID = int(os.getenv("BOT2_OWNER_ID", "7361198009"))
+OWNER_ID = int(os.getenv("BOT2_OWNER_ID") or os.getenv("OWNER_ID") or "7361198009")
 DB_PATH = Path(os.getenv("BOT2_DB_PATH", "data/pulse_bot2.sqlite3"))
 LOG = logging.getLogger("PULSE_BOT_2")
 FLOOD_WINDOW = 8.0
@@ -205,7 +205,10 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         "/unmute — رفع سکوت (با ریپلای)\n/ban — مسدودسازی (با ریپلای)\n"
         "/unban ID — رفع مسدودی با شناسه\n/kick — اخراج عضو (با ریپلای)\n"
         "/welcome on|off — خوشامدگویی\n/filter کلمه | پاسخ — افزودن فیلتر\n/filters — فهرست فیلترها\n"
-        "/report — گزارش گروه\n/subscription — وضعیت اشتراک\n/support — پشتیبانی"
+        "/report — گزارش گروه\n/subscription — وضعیت اشتراک\n/support — پشتیبانی\n"
+        "/groupid — شناسه گروه\n/truthdare — بازی حقیقت و جرأت\n"
+        "/voicetest — آزمایش صدای PULSE ACCOUNT\n/voicestop — توقف پخش صدا\n\n"
+        "دستورهای فارسی بدون / نیز فعال هستند؛ برای نمونه: پنل، راهنما، تنظیمات، امنیت."
     )
 
 async def ping(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -685,33 +688,39 @@ async def welcome_new_members(update: Update, context: ContextTypes.DEFAULT_TYPE
             pass
 
 async def post_init(app: Application) -> None:
+    """Publish the unified command list for the single PULSE bot."""
     commands = [
-        BotCommand("start","شروع و معرفی PULSE"),
-        BotCommand("help","راهنمای دستورها"),
-        BotCommand("panel","پنل مدیریت"),
-        BotCommand("settings","تنظیمات گروه"),
-        BotCommand("security","امنیت و ضداسپم"),
-        BotCommand("lock","قفل لینک، فوروارد یا سیل"),
-        BotCommand("admins","فهرست مدیران"),
-        BotCommand("permissions","راهنمای دسترسی‌ها"),
-        BotCommand("warn","ثبت اخطار با ریپلای"),
-        BotCommand("mute","محدودکردن عضو با ریپلای"),
-        BotCommand("unmute","رفع محدودیت با ریپلای"),
-        BotCommand("ban","مسدودسازی با ریپلای"),
-        BotCommand("unban","رفع مسدودی با شناسه"),
-        BotCommand("kick","اخراج عضو با ریپلای"),
-        BotCommand("welcome","تنظیم خوشامدگویی"),
-        BotCommand("filter","افزودن فیلتر کلمه"),
-        BotCommand("filters","فهرست فیلترها"),
-        BotCommand("unfilter","حذف فیلتر کلمه"),
-        BotCommand("report","گزارش گروه"),
-        BotCommand("subscription","وضعیت اشتراک"),
-        BotCommand("support","ارتباط با پشتیبانی"),
-        BotCommand("ping","بررسی اتصال"),
-        BotCommand("id","نمایش شناسه‌ها"),
+        BotCommand("start", "شروع و معرفی PULSE"),
+        BotCommand("help", "راهنمای دستورها"),
+        BotCommand("panel", "پنل مدیریت گروه"),
+        BotCommand("settings", "تنظیمات گروه"),
+        BotCommand("security", "امنیت و ضداسپم"),
+        BotCommand("lock", "قفل لینک، فوروارد یا سیل"),
+        BotCommand("admins", "فهرست مدیران"),
+        BotCommand("permissions", "راهنمای دسترسی‌ها"),
+        BotCommand("warn", "ثبت اخطار با ریپلای"),
+        BotCommand("mute", "محدودکردن عضو با ریپلای"),
+        BotCommand("unmute", "رفع محدودیت با ریپلای"),
+        BotCommand("ban", "مسدودسازی با ریپلای"),
+        BotCommand("unban", "رفع مسدودی با شناسه"),
+        BotCommand("kick", "اخراج عضو با ریپلای"),
+        BotCommand("welcome", "تنظیم خوشامدگویی"),
+        BotCommand("filter", "افزودن فیلتر کلمه"),
+        BotCommand("filters", "فهرست فیلترها"),
+        BotCommand("unfilter", "حذف فیلتر کلمه"),
+        BotCommand("report", "گزارش گروه"),
+        BotCommand("subscription", "وضعیت اشتراک"),
+        BotCommand("support", "ارتباط با پشتیبانی"),
+        BotCommand("ping", "بررسی اتصال"),
+        BotCommand("id", "نمایش شناسه‌ها"),
+        BotCommand("groupid", "شناسه گروه"),
+        BotCommand("truthdare", "بازی حقیقت و جرأت"),
+        BotCommand("voicetest", "آزمایش صدای PULSE ACCOUNT"),
+        BotCommand("voicestop", "توقف پخش صدا"),
     ]
     await app.bot.set_my_commands(commands, scope=BotCommandScopeDefault())
     await app.bot.set_my_commands(commands, scope=BotCommandScopeAllGroupChats())
+
 
 async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     message = update.effective_message
@@ -737,38 +746,31 @@ async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE)
         await callback(update, context)
 
 
-def build_application(token: str) -> Application:
-    app = Application.builder().token(token).post_init(post_init).build()
-    # Moderation is registered in an earlier handler group so it runs before ordinary commands.
-    app.add_handler(MessageHandler(filters.ALL & ~filters.StatusUpdate.ALL, moderation_handler), group=-2)
-    app.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, welcome_new_members), group=-1)
+def register_handlers(application: Application) -> None:
+    """Attach all group-management features to the one shared Telegram application."""
+    init_db()
+    application.add_handler(
+        MessageHandler(filters.ALL & ~filters.StatusUpdate.ALL, moderation_handler),
+        group=-2,
+    )
+    application.add_handler(
+        MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, welcome_new_members),
+        group=-1,
+    )
     handlers = [
-        ("start",start),("help",help_command),("ping",ping),("id",show_id),
-        ("panel",panel),("settings",settings_command),("security",security_command),
-        ("admins",admins_command),("permissions",permissions_command),("owner",owner_command),
-        ("support",support_command),("warn",warn_command),("mute",mute_command),
-        ("unmute",unmute_command),("ban",ban_command),("unban",unban_command),
-        ("kick",kick_command),("welcome",welcome_command),("filter",filter_command),
-        ("filters",filters_command),("unfilter",unfilter_command),("lock",lock_command),("report",report_command),("subscription",subscription_command),
-        ("grant",grant_command),("revoke",revoke_command),
+        ("start", start), ("help", help_command), ("ping", ping), ("id", show_id),
+        ("panel", panel), ("settings", settings_command), ("security", security_command),
+        ("admins", admins_command), ("permissions", permissions_command),
+        ("owner", owner_command), ("support", support_command), ("warn", warn_command),
+        ("mute", mute_command), ("unmute", unmute_command), ("ban", ban_command),
+        ("unban", unban_command), ("kick", kick_command), ("welcome", welcome_command),
+        ("filter", filter_command), ("filters", filters_command), ("unfilter", unfilter_command),
+        ("lock", lock_command), ("report", report_command), ("subscription", subscription_command),
+        ("grant", grant_command), ("revoke", revoke_command),
     ]
     for name, callback in handlers:
-        app.add_handler(CommandHandler(name,callback))
-    # Non-command text is ignored unless it matches a known Persian alias.
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, text_command_alias))
-    app.add_handler(CallbackQueryHandler(callback_handler))
-    return app
-
-def main() -> None:
-    token = os.getenv("BOT2_TOKEN") or os.getenv("BOT_TOKEN")
-    if not token:
-        raise RuntimeError("BOT2_TOKEN is missing. Add the second bot token in Railway Variables.")
-    init_db()
-    application = build_application(token)
-    LOG.info("PULSE BOT 2 starting; owner=%s; database=%s", OWNER_ID, DB_PATH)
-    application.run_polling(allowed_updates=Update.ALL_TYPES)
-
-if __name__ == "__main__":
-    logging.basicConfig(level=os.getenv("LOG_LEVEL","INFO"),
-        format="%(asctime)s | BOT2 | %(levelname)s | %(name)s | %(message)s")
-    main()
+        application.add_handler(CommandHandler(name, callback))
+    application.add_handler(
+        MessageHandler(filters.TEXT & ~filters.COMMAND, text_command_alias)
+    )
+    application.add_handler(CallbackQueryHandler(callback_handler))
