@@ -280,5 +280,66 @@ class ChannelMembershipGateTests(unittest.IsolatedAsyncioTestCase):
             channel_check = await self._run_gate(command)
             channel_check.assert_awaited_once()
 
+
+class GlobalGroupLockTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.old_db_path = bot2_app.DB_PATH
+        bot2_app.DB_PATH = Path(self.temp.name) / "group-lock.sqlite3"
+        bot2_app.init_db()
+
+    def tearDown(self):
+        bot2_app.DB_PATH = self.old_db_path
+        self.temp.cleanup()
+
+    async def test_group_lock_blocks_members_and_unlock_restores_previous_permissions(self):
+        original = bot2_app.ChatPermissions(
+            can_send_messages=True,
+            can_send_photos=True,
+            can_send_documents=False,
+        )
+        bot_api = SimpleNamespace(
+            get_chat=AsyncMock(return_value=SimpleNamespace(permissions=original)),
+            set_chat_permissions=AsyncMock(),
+        )
+
+        locked = await bot2_app.toggle_group_lock(-100123, bot_api)
+        self.assertTrue(locked)
+        locked_permissions = bot_api.set_chat_permissions.await_args_list[0].kwargs["permissions"]
+        self.assertFalse(locked_permissions.can_send_messages)
+        self.assertTrue(bot2_app.get_group_lock_state(-100123)[0])
+
+        unlocked = await bot2_app.toggle_group_lock(-100123, bot_api)
+        self.assertFalse(unlocked)
+        restored = bot_api.set_chat_permissions.await_args_list[1].kwargs["permissions"]
+        self.assertTrue(restored.can_send_messages)
+        self.assertTrue(restored.can_send_photos)
+        self.assertFalse(restored.can_send_documents)
+        self.assertFalse(bot2_app.get_group_lock_state(-100123)[0])
+        self.assertEqual(bot_api.set_chat_permissions.await_count, 2)
+
+    async def test_group_lock_requires_original_permissions_before_locking(self):
+        bot_api = SimpleNamespace(
+            get_chat=AsyncMock(return_value=SimpleNamespace(permissions=None)),
+            set_chat_permissions=AsyncMock(),
+        )
+        with self.assertRaises(ValueError):
+            await bot2_app.toggle_group_lock(-100123, bot_api)
+        bot_api.set_chat_permissions.assert_not_awaited()
+        self.assertFalse(bot2_app.get_group_lock_state(-100123)[0])
+
+    async def test_settings_panel_has_global_group_lock_control(self):
+        update = SimpleNamespace(
+            effective_chat=SimpleNamespace(id=123, type=bot2_app.ChatType.PRIVATE),
+            effective_user=SimpleNamespace(id=101, full_name="Tester"),
+            callback_query=None,
+            effective_message=SimpleNamespace(reply_text=AsyncMock()),
+        )
+        await bot2_app.show_panel(update, SimpleNamespace(), "settings:1")
+        markup = update.effective_message.reply_text.await_args.kwargs["reply_markup"]
+        buttons = [button for row in markup.inline_keyboard for button in row]
+        lock_button = next(button for button in buttons if button.callback_data == "group_lock:toggle")
+        self.assertIn("قفل گروه", lock_button.text)
+
 if __name__ == "__main__":
     unittest.main()
