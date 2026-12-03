@@ -7,6 +7,16 @@ on:
     branches: ["**"]
 
 jobs:
+  bot2-startup-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install -r bot2_requirements.txt
+      - run: python -c "from bot2_app import build_application; app = build_application('123:TEST'); print('PULSE Bot startup imports OK')"
+
   test:
     runs-on: ubuntu-latest
     steps:
