@@ -49,7 +49,7 @@ PERSIAN_COMMAND_ALIASES = {
     "تنظیمات": "settings", "امنیت": "security", "مدیران": "admins",
     "دسترسی": "permissions", "مالک": "owner", "پشتیبانی": "support",
     "اخطار": "warn", "سکوت": "mute", "رفع سکوت": "unmute",
-    "مسدودسازی": "ban", "رفع مسدودی": "unban", "اخراج": "kick",
+    "بن": "ban", "مسدود": "ban", "مسدودسازی": "ban", "رفع مسدودی": "unban", "سیک": "kick", "اخراج": "kick",
     "خوشامدگویی": "welcome", "فیلتر": "filter", "فیلترها": "filters",
     "حذف فیلتر": "unfilter", "قفل": "lock", "گزارش": "report",
     "اشتراک": "subscription", "اتصال": "ping", "شناسه": "id",
@@ -724,7 +724,7 @@ async def resolve_target(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     is_bot=False, username=row["username"])
 
 
-async def target_or_silent(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def target_or_silent(update: Update, context: ContextTypes.DEFAULT_TYPE, protect_group_admins: bool = False):
     if not await require_admin(update, context): return None
     target = await resolve_target(update, context)
     if not target and update.effective_message:
@@ -732,6 +732,18 @@ async def target_or_silent(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if target and (target.is_bot or target.id == OWNER_ID):
         await update.effective_message.reply_text("این کاربر قابل مدیریت نیست.")
         return None
+    if target and protect_group_admins:
+        try:
+            member = await context.bot.get_chat_member(update.effective_chat.id, target.id)
+        except TelegramError:
+            await update.effective_message.reply_text("مقام کاربر در گروه قابل بررسی نیست؛ اقدامی انجام نشد.")
+            return None
+        if member.status in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER):
+            await update.effective_message.reply_text(
+                f"{target_mention(target)} در ربات مقام دارد. این دستور امکان‌پذیر نیست.",
+                parse_mode="HTML",
+            )
+            return None
     return target
 
 
@@ -786,7 +798,7 @@ async def unmute_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
 
 async def ban_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    target = await target_or_silent(update, context)
+    target = await target_or_silent(update, context, protect_group_admins=True)
     if not target: return
     try:
         await context.bot.ban_chat_member(update.effective_chat.id,target.id)
@@ -809,7 +821,7 @@ async def unban_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
 
 async def kick_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    target = await target_or_silent(update, context)
+    target = await target_or_silent(update, context, protect_group_admins=True)
     if not target: return
     try:
         await context.bot.ban_chat_member(update.effective_chat.id,target.id)
