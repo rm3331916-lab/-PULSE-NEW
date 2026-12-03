@@ -74,3 +74,13 @@ class WarningCommandAliasTests(unittest.TestCase):
         source = inspect.getsource(require_admin)
         self.assertNotIn("reply_text", source)
         self.assertNotIn("show_alert", source)
+
+
+class FancyButtonLabelTests(unittest.TestCase):
+    def test_management_button_label_style(self):
+        from bot2_app import fancy_button_label
+        self.assertEqual(fancy_button_label("قفل گروه"), "『𓆩 قفل گروه 𓆪』")
+
+    def test_truth_dare_button_label_style(self):
+        from pulse.games.truth_dare import fancy_button_label
+        self.assertEqual(fancy_button_label("شروع بازی"), "『𓆩 شروع بازی 𓆪』")
