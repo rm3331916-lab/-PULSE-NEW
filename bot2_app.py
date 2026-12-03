@@ -217,7 +217,8 @@ def main_keyboard(owner: bool = False) -> InlineKeyboardMarkup:
         rows.insert(0, [InlineKeyboardButton(fancy_button_label("پنل مالک ربات"), callback_data="panel:owner")])
     return panel_footer(rows, back=None)
 def toggle(v: int) -> str:
-    return "روشن" if v else "خاموش"
+    """Show enabled settings with a filled star and disabled settings with an empty star."""
+    return "★" if v else "☆"
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = update.effective_user
