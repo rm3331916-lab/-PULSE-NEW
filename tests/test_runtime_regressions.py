@@ -107,6 +107,13 @@ class PrivateTruthDareRegressionTests(unittest.IsolatedAsyncioTestCase):
 
 
 class PanelLayoutRegressionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_main_panel_does_not_show_digianti(self):
+        markup = bot2_app.main_keyboard()
+        callbacks = [button.callback_data for row in markup.inline_keyboard for button in row]
+        labels = [button.text for row in markup.inline_keyboard for button in row]
+        self.assertNotIn("panel:digianti", callbacks)
+        self.assertFalse(any("DIGIANTI" in label.upper() for label in labels))
+
     async def _callbacks_for(self, section):
         bot2_app.init_db()
         update = SimpleNamespace(
