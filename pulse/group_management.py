@@ -1,4 +1,4 @@
-"""PULSE BOT 2 group management: panel, moderation, stats and anti-treason."""
+"""PULSE group management: panel, moderation, stats and anti-treason."""
 from __future__ import annotations
 
 import html
@@ -19,7 +19,7 @@ from telegram.ext import (
     ContextTypes, MessageHandler, filters,
 )
 
-OWNER_ID = int(os.getenv("BOT2_OWNER_ID", "7361198009"))
+OWNER_ID = int(os.getenv("OWNER_ID") or os.getenv("BOT2_OWNER_ID") or "0")
 PERMISSIONS = ("manage", "moderate", "settings", "links", "cleanup", "stats", "invite")
 PERMISSION_LABELS = {
     "manage": "مدیریت", "moderate": "مدیریت کاربران", "settings": "تنظیمات",
@@ -30,6 +30,23 @@ BAD_WORDS = tuple(x.strip().casefold() for x in os.getenv("BOT2_BAD_WORDS", "").
     "بی‌شرف", "بی شرف", "حرومزاده", "جنده", "کثافت", "مادرجنده", "گوه",
 )
 LINK_RE = re.compile(r"(?:https?://|t\.me/|telegram\.me/|www\.)", re.I)
+
+
+def normalize_group_shortcut(text: str) -> str:
+    """Normalize Persian/Arabic keyboard variants, half-spaces and trailing punctuation."""
+    value = (text or "").strip().translate(str.maketrans({"ي": "ی", "ك": "ک"}))
+    value = re.sub(r"\s+", " ", value.replace("\u200c", " ")).strip()
+    return re.sub(r"[؟?!،,.…]+$", "", value).strip()
+
+
+def contains_profanity(text: str) -> bool:
+    normalize = str.maketrans({"ي": "ی", "ك": "ک"})
+    value = re.sub(r"\s+", " ", (text or "").casefold().translate(normalize).replace("\u200c", " "))
+    for item in BAD_WORDS:
+        term = re.sub(r"\s+", " ", item.casefold().translate(normalize).replace("\u200c", " ")).strip()
+        if term and re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", value):
+            return True
+    return False
 
 
 def connect(path: str) -> sqlite3.Connection:
@@ -47,7 +64,7 @@ def init_management_db(path: str) -> None:
           chat_id INTEGER PRIMARY KEY,
           link_mode TEXT NOT NULL DEFAULT 'off',
           forward_mode TEXT NOT NULL DEFAULT 'off',
-          profanity_mode TEXT NOT NULL DEFAULT 'off',
+          profanity_mode TEXT NOT NULL DEFAULT 'warn',
           emoji_mode TEXT NOT NULL DEFAULT 'off',
           betrayal_enabled INTEGER NOT NULL DEFAULT 0,
           betrayal_count INTEGER NOT NULL DEFAULT 3,
@@ -92,12 +109,107 @@ def init_management_db(path: str) -> None:
           id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL,
           actor_id INTEGER, action TEXT NOT NULL, target_id INTEGER, created_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS bot2_panel_sessions(
+          chat_id INTEGER NOT NULL, message_id INTEGER NOT NULL, owner_id INTEGER NOT NULL,
+          expires_at TEXT NOT NULL, PRIMARY KEY(chat_id,message_id)
+        );
+        CREATE TABLE IF NOT EXISTS bot2_installed_groups(
+          chat_id INTEGER PRIMARY KEY, title TEXT NOT NULL DEFAULT '',
+          installed_by INTEGER NOT NULL, installed_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS subscriptions(
+          chat_id INTEGER PRIMARY KEY, plan TEXT NOT NULL DEFAULT 'trial',
+          expires_at TEXT, updated_by INTEGER, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
         """)
         c.commit()
 
 
 def now_utc() -> datetime:
     return datetime.now(timezone.utc)
+
+def install_group(path: str, chat_id: int, title: str, owner_id: int) -> None:
+    with connect(path) as c:
+        c.execute(
+            "INSERT INTO bot2_installed_groups(chat_id,title,installed_by,installed_at) VALUES(?,?,?,?) "
+            "ON CONFLICT(chat_id) DO UPDATE SET title=excluded.title,installed_by=excluded.installed_by,installed_at=excluded.installed_at",
+            (chat_id, title or "", owner_id, now_utc().isoformat()),
+        )
+        c.execute(
+            "INSERT OR IGNORE INTO subscriptions(chat_id,plan,expires_at) VALUES(?,?,?)",
+            (chat_id, "trial", (now_utc() + timedelta(days=7)).isoformat()),
+        )
+        c.commit()
+
+
+def is_group_installed(path: str, chat_id: int) -> bool:
+    with connect(path) as c:
+        row = c.execute("SELECT 1 FROM bot2_installed_groups WHERE chat_id=?", (chat_id,)).fetchone()
+    return row is not None
+
+
+def register_panel_session(path: str, chat_id: int, message_id: int, owner_id: int) -> str:
+    expires = (now_utc() + timedelta(minutes=3)).isoformat()
+    with connect(path) as c:
+        c.execute(
+            "INSERT INTO bot2_panel_sessions(chat_id,message_id,owner_id,expires_at) VALUES(?,?,?,?) "
+            "ON CONFLICT(chat_id,message_id) DO UPDATE SET owner_id=excluded.owner_id,expires_at=excluded.expires_at",
+            (chat_id, message_id, owner_id, expires),
+        )
+        c.commit()
+    return expires
+
+
+def get_panel_session(path: str, chat_id: int, message_id: int):
+    with connect(path) as c:
+        row = c.execute(
+            "SELECT owner_id,expires_at FROM bot2_panel_sessions WHERE chat_id=? AND message_id=?",
+            (chat_id, message_id),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def touch_panel_session(path: str, chat_id: int, message_id: int, owner_id: int) -> str:
+    expires = (now_utc() + timedelta(minutes=3)).isoformat()
+    with connect(path) as c:
+        c.execute(
+            "UPDATE bot2_panel_sessions SET expires_at=? WHERE chat_id=? AND message_id=? AND owner_id=?",
+            (expires, chat_id, message_id, owner_id),
+        )
+        c.commit()
+    return expires
+
+
+async def expire_panel_after(application: Application, path: str, chat_id: int,
+                             message_id: int, owner_id: int, expires_at: str) -> None:
+    try:
+        delay = max(0.0, (datetime.fromisoformat(expires_at) - now_utc()).total_seconds())
+        await __import__("asyncio").sleep(delay)
+        session = get_panel_session(path, chat_id, message_id)
+        if not session or int(session["owner_id"]) != owner_id or session["expires_at"] != expires_at:
+            return
+        try:
+            await application.bot.edit_message_text(
+                chat_id=chat_id, message_id=message_id,
+                text="این پنل پس از سه دقیقه بی‌فعالیتی بسته شد."
+            )
+        except TelegramError:
+            pass
+        with connect(path) as c:
+            c.execute("DELETE FROM bot2_panel_sessions WHERE chat_id=? AND message_id=?",
+                      (chat_id, message_id))
+            c.commit()
+    except Exception:
+        return
+
+
+def schedule_panel_expiry(context: ContextTypes.DEFAULT_TYPE, path: str, chat_id: int,
+                           message_id: int, owner_id: int, expires_at: str) -> None:
+    context.application.create_task(
+        expire_panel_after(context.application, path, chat_id, message_id, owner_id, expires_at),
+        name=f"panel-expiry-{chat_id}-{message_id}",
+    )
+
 
 
 def group_controls(path: str, chat_id: int) -> dict:
@@ -145,6 +257,9 @@ async def is_admin(context: ContextTypes.DEFAULT_TYPE, chat_id: int, user_id: in
 
 async def permitted(context: ContextTypes.DEFAULT_TYPE, path: str, chat_id: int,
                     user_id: int, permission: str) -> bool:
+    # The configured bot owner may open/manage the bot's group panel globally.
+    if OWNER_ID > 0 and user_id == OWNER_ID:
+        return True
     if await is_chat_owner(context, chat_id, user_id):
         return True
     if not await is_admin(context, chat_id, user_id):
@@ -203,7 +318,7 @@ async def send_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, page: s
     gid = chat.id
     s = group_controls(path, gid) if chat.type in (ChatType.GROUP, ChatType.SUPERGROUP) else {}
     if page == "home":
-        text, markup = "『𓆩 ★ پنل مدیریت PULSE BOT 2 ★ 𓆪』", home_markup()
+        text, markup = "پنل مدیریت", home_markup()
     elif page == "settings":
         text = (
             "𓆩 تنظیمات گروه 𓆪\n"
@@ -392,12 +507,21 @@ async def send_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, page: s
         with connect(path) as c:
             row=c.execute("SELECT plan,expires_at FROM subscriptions WHERE chat_id=?",(gid,)).fetchone()
         expiry=row["expires_at"] if row else "نامشخص"
-        text=f"𓆩 اشتراک گروه 𓆪\nطرح فعلی: {row['plan'] if row else 'trial'}\nپایان: {expiry}\n\nمدت موردنظر را انتخاب کنید تا درخواست برای پشتیبانی ارسال شود."
+        install_state = "فعال" if is_group_installed(path, gid) else "نصب نشده"
+        text=f"𓆩 اشتراک گروه 𓆪\nوضعیت نصب: {install_state}\nطرح فعلی: {row['plan'] if row else 'trial'}\nپایان: {expiry}\n\nدرخواست تمدید برای مالک ارسال می‌شود؛ پرداخت خودکار در این نسخه فعال نیست."
         markup=keyboard([[button("۳ ماهه","gm:plan:3"),button("۶ ماهه","gm:plan:6")],
                          [button("یک‌ساله","gm:plan:12")],
                          [button("بازگشت","gm:settings")],close_row()])
     elif page == "help":
-        text="𓆩 راهنما 𓆪\n/panel پنل\nتنظیمات، لینک، آمار، پاکسازی، پیکربندی\nبرای بن، کیک، سکوت و حذف روی پیام کاربر ریپلای کنید."
+        text=("𓆩 راهنمای دستورهای فارسی 𓆪\n"
+              "پنل — بازکردن پنل مدیریت | تنظیمات — تنظیمات گروه | امنیت — تنظیمات امنیتی\n"
+              "مدیران — فهرست مدیران | مدیریت — ابزارهای مدیریت | آمار — آمار گروه\n"
+              "اخطار — با ریپلای روی پیام عضو | سکوت ۱۰ — سکوت ۱۰ دقیقه‌ای با ریپلای\n"
+              "رفع سکوت — با ریپلای | بن — مسدودسازی با ریپلای | اخراج — اخراج با ریپلای\n"
+              "رفع مسدودی شناسه — رفع مسدودی عضو | حذف — حذف پیامِ ریپلای‌شده\n"
+              "قفل لینک / باز کردن لینک | قفل فوروارد / باز کردن فوروارد\n"
+              "پاکسازی — ابزار پاکسازی | لینک — لینک دعوت | اشتراک — وضعیت اشتراک\n"
+              "برای اجرای فرمان‌های مدیریتی باید مدیر گروه باشید و ربات دسترسی لازم را داشته باشد.")
         markup=keyboard([[button("بازگشت","gm:home")],close_row()])
     elif page == "support":
         text="𓆩 پشتیبانی PULSE 𓆪\nبرای درخواست اشتراک یا گزارش مشکل با مالک ربات تماس بگیرید."
@@ -405,10 +529,18 @@ async def send_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, page: s
                          [button("بازگشت","gm:home")],close_row()])
     else:
         text, markup = "بخش پیدا نشد.", keyboard([[button("بازگشت","gm:home")]])
+    opener = update.effective_user
+    if opener:
+        label = f"@{html.escape(opener.username)}" if opener.username else "بدون یوزرنیم"
+        header = f'<a href="tg://user?id={opener.id}">{label}</a>'
+        text = f"{header}\n\n{text}"
     if edit and update.callback_query:
-        await update.callback_query.edit_message_text(text, reply_markup=markup)
+        await update.callback_query.edit_message_text(text, reply_markup=markup, parse_mode="HTML")
     elif update.effective_message:
-        await update.effective_message.reply_text(text, reply_markup=markup)
+        sent = await update.effective_message.reply_text(text, reply_markup=markup, parse_mode="HTML")
+        if opener:
+            expires = register_panel_session(path, gid, sent.message_id, opener.id)
+            schedule_panel_expiry(context, path, gid, sent.message_id, opener.id, expires)
 
 
 async def group_stats_text(path: str, chat_id: int, period: str) -> str:
@@ -457,6 +589,14 @@ async def admin_stats_text(path: str, chat_id: int, bot) -> str:
 
 
 async def group_panel_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await require_permission(update, context, "manage"):
+        return
+    await send_panel(update, context, "home")
+
+async def group_panel_text_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    msg = update.effective_message
+    if not msg or normalize_group_shortcut(msg.text or "") not in ("پنل", "پنل مدیریت"):
+        return
     if not await require_permission(update, context, "manage"):
         return
     await send_panel(update, context, "home")
@@ -613,25 +753,31 @@ async def moderation_and_text_handler(update: Update, context: ContextTypes.DEFA
     if msg.text and msg.text.startswith("/"):
         return
     path=context.application.bot_data["bot2_management_db"]
+    raw = normalize_group_shortcut(msg.text or "")
+    if raw == "نصب":
+        if user.id != OWNER_ID:
+            await msg.reply_text("نصب ربات در گروه فقط توسط مالک ربات انجام می‌شود.")
+            return
+        install_group(path, chat.id, chat.title or "", user.id)
+        group_controls(path, chat.id)
+        await msg.reply_text("ربات در این گروه نصب و فعال شد. نظارت و مدیریت پیام‌ها برقرار است.")
+        return
     kind=message_kind(msg)
     await record_user_message(path,msg,kind)
-    raw=(msg.text or "").strip()
     if not user.is_bot and raw:
         # Friendly replies to short, direct calls addressed to the bot.
         if is_bot_call(raw):
             import random
             await msg.reply_text(random.choice(BOT_CALL_RESPONSES))
             return
-        # Persian text shortcuts for PULSE BOT 2 (ordinary group messages).
-        # Normalize Arabic Yeh/Kaf and half-spaces so common keyboard variants work.
-        shortcut = raw.translate(str.maketrans({"ي":"ی", "ك":"ک"}))
-        shortcut = re.sub(r"\\s+", " ", shortcut.replace("\u200c", " ")).strip()
+        # Persian text shortcuts for PULSE (ordinary group messages).
+        shortcut = raw
         if shortcut in ("پنل", "پنل مدیریت"):
-            if await permitted(context,path,chat.id,user.id,"manage"):
-                await send_panel(update,context,"home")
+            # The dedicated early handler above already processed this shortcut.
             return
         if shortcut in ("راهنما", "دستورات", "کمک"):
-            await send_panel(update,context,"help")
+            if await permitted(context,path,chat.id,user.id,"manage"):
+                await send_panel(update,context,"help")
             return
         if shortcut in ("تنظیمات", "تنظیمات گروه"):
             if await permitted(context,path,chat.id,user.id,"settings"):
@@ -672,7 +818,10 @@ async def moderation_and_text_handler(update: Update, context: ContextTypes.DEFA
             target=msg.reply_to_message.from_user if msg.reply_to_message else user
             await msg.reply_text(await user_stats_text(path,chat.id,target.id,target.full_name,target.username),parse_mode="HTML")
             return
-        if raw.startswith("اخطار") and msg.reply_to_message and msg.reply_to_message.from_user:
+        if raw.startswith("اخطار"):
+            if not msg.reply_to_message or not msg.reply_to_message.from_user:
+                await msg.reply_text("برای اخطار، روی پیام عضو ریپلای کنید.")
+                return
             if await permitted(context,path,chat.id,user.id,"moderate"):
                 target=msg.reply_to_message.from_user
                 if target.is_bot or target.id==OWNER_ID:
@@ -682,7 +831,10 @@ async def moderation_and_text_handler(update: Update, context: ContextTypes.DEFA
                     await msg.reply_text(f"برای {target.full_name} اخطار ثبت شد: {count}")
                     await enforce_member_warning(path,context,chat.id,target.id,count)
             return
-        if raw=="حذف" and msg.reply_to_message:
+        if raw in ("حذف", "حذف پیام", "پاک کردن پیام"):
+            if not msg.reply_to_message:
+                await msg.reply_text("برای حذف پیام، روی همان پیام ریپلای کنید.")
+                return
             if await permitted(context,path,chat.id,user.id,"cleanup"):
                 try:
                     await msg.reply_to_message.delete()
@@ -698,7 +850,10 @@ async def moderation_and_text_handler(update: Update, context: ContextTypes.DEFA
             set_control(path,chat.id,key,value)
             await msg.reply_text(f"{'قفل' if value=='block' else 'بازکردن'} {'لینک' if key=='link_mode' else 'فوروارد'} انجام شد.")
             return
-        if raw.startswith("سکوت") and msg.reply_to_message and msg.reply_to_message.from_user:
+        if raw.startswith("سکوت"):
+            if not msg.reply_to_message or not msg.reply_to_message.from_user:
+                await msg.reply_text("برای سکوت، روی پیام عضو ریپلای کنید؛ نمونه: سکوت ۱۰")
+                return
             if await permitted(context,path,chat.id,user.id,"moderate"):
                 parts=raw.split()
                 minutes=parse_mute_duration(parts,10)
@@ -735,8 +890,63 @@ async def moderation_and_text_handler(update: Update, context: ContextTypes.DEFA
                     except TelegramError:
                         await msg.reply_text("عملیات انجام نشد؛ سطح دسترسی ربات را بررسی کنید.")
             return
-        if raw=="نصب بات":
-            await send_panel(update,context,"subscription")
+        if raw=="اشتراک":
+            if await permitted(context,path,chat.id,user.id,"settings"):
+                await send_panel(update,context,"subscription")
+            return
+        if raw in ("رفع سکوت", "لغو سکوت", "آزاد کردن"):
+            if not msg.reply_to_message or not msg.reply_to_message.from_user:
+                await msg.reply_text("برای رفع سکوت، روی پیام همان عضو ریپلای کنید.")
+                return
+            if await permitted(context,path,chat.id,user.id,"moderate"):
+                target=msg.reply_to_message.from_user
+                try:
+                    await context.bot.restrict_chat_member(chat.id,target.id,
+                        permissions=ChatPermissions(can_send_messages=True,can_send_audios=True,
+                            can_send_documents=True,can_send_photos=True,can_send_videos=True,
+                            can_send_video_notes=True,can_send_voice_notes=True,can_send_polls=True,
+                            can_send_other_messages=True,can_add_web_page_previews=True))
+                    await msg.reply_text(f"محدودیت {target.full_name} برداشته شد.")
+                    log_action(path,chat.id,user.id,"unmute",target.id)
+                except TelegramError:
+                    await msg.reply_text("رفع سکوت انجام نشد؛ دسترسی ربات را بررسی کنید.")
+            return
+        if raw in ("بن", "مسدود", "مسدودسازی", "اخراج", "کیک") or raw.startswith(("بن ", "مسدود ", "اخراج ", "کیک ")):
+            if await permitted(context,path,chat.id,user.id,"moderate"):
+                target=msg.reply_to_message.from_user if msg.reply_to_message else None
+                if not target:
+                    query=raw.split(maxsplit=1)[1] if " " in raw else ""
+                    target=await resolve_user(path,chat.id,query)
+                if not target:
+                    await msg.reply_text("برای این کار روی پیام کاربر ریپلای کنید یا شناسه/نام کاربری ثبت‌شده‌اش را بنویسید.")
+                elif target.id in (user.id,OWNER_ID) or target.is_bot:
+                    await msg.reply_text("این کاربر قابل مدیریت نیست.")
+                else:
+                    try:
+                        is_kick = raw.startswith(("اخراج", "کیک"))
+                        await context.bot.ban_chat_member(chat.id,target.id)
+                        if is_kick:
+                            await context.bot.unban_chat_member(chat.id,target.id,only_if_banned=True)
+                        action = "kick" if is_kick else "ban"
+                        log_action(path,chat.id,user.id,action,target.id)
+                        await msg.reply_text("کاربر از گروه اخراج شد." if is_kick else "کاربر مسدود شد.")
+                    except TelegramError:
+                        await msg.reply_text("عملیات انجام نشد؛ دسترسی مسدودکردن اعضا را بررسی کنید.")
+            return
+        if raw.startswith(("رفع مسدودی", "رفع بن")):
+            if not await permitted(context,path,chat.id,user.id,"moderate"):
+                return
+            query=raw.split(maxsplit=1)[1] if " " in raw else ""
+            target=await resolve_user(path,chat.id,query)
+            if not target:
+                await msg.reply_text("برای رفع مسدودی، شناسه عددی یا نام کاربری ثبت‌شده را بعد از دستور بنویسید.")
+            else:
+                try:
+                    await context.bot.unban_chat_member(chat.id,target.id,only_if_banned=True)
+                    log_action(path,chat.id,user.id,"unban",target.id)
+                    await msg.reply_text("مسدودی کاربر برداشته شد.")
+                except TelegramError:
+                    await msg.reply_text("رفع مسدودی انجام نشد؛ شناسه و دسترسی ربات را بررسی کنید.")
             return
     if user.is_bot or await is_admin(context,chat.id,user.id):
         return
@@ -748,7 +958,7 @@ async def moderation_and_text_handler(update: Update, context: ContextTypes.DEFA
         mode,reason=s["link_mode"],"ارسال لینک غیرمجاز"
     elif s["forward_mode"]!="off" and msg.forward_origin is not None:
         mode,reason=s["forward_mode"],"فوروارد غیرمجاز"
-    elif s["profanity_mode"]!="off" and BAD_WORDS and any(w in text.casefold() for w in BAD_WORDS):
+    elif s["profanity_mode"]!="off" and BAD_WORDS and contains_profanity(text):
         mode,reason=s["profanity_mode"],"استفاده از پیام رکیک"
     elif s["emoji_mode"]!="off" and kind=="emoji":
         mode,reason=s["emoji_mode"],"ارسال ایموجی تکراری"
@@ -893,10 +1103,42 @@ async def management_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     if not chat: return
     path=context.application.bot_data["bot2_management_db"]
     data=q.data.split(":")
-    if data[1]=="close":
-        await q.answer()
-        await q.edit_message_text("『𓆩 ★ پنل مدیریت بسته شد ★ 𓆪』")
+    session = get_panel_session(path, chat.id, q.message.message_id)
+    if not session:
+        await q.answer("این پنل دیگر فعال نیست.", show_alert=True)
+        try:
+            await q.edit_message_reply_markup(reply_markup=None)
+        except TelegramError:
+            pass
         return
+    if int(session["owner_id"]) != q.from_user.id:
+        await q.answer("این پنل فقط برای مدیر بازکننده قابل استفاده است.", show_alert=True)
+        return
+    try:
+        expired = datetime.fromisoformat(session["expires_at"]) <= now_utc()
+    except (TypeError, ValueError):
+        expired = True
+    if expired:
+        with connect(path) as c:
+            c.execute("DELETE FROM bot2_panel_sessions WHERE chat_id=? AND message_id=?",
+                      (chat.id, q.message.message_id))
+            c.commit()
+        await q.answer("زمان این پنل تمام شده است. دوباره پنل را باز کنید.", show_alert=True)
+        try:
+            await q.edit_message_text("این پنل منقضی شده است.")
+        except TelegramError:
+            pass
+        return
+    if data[1]=="close":
+        with connect(path) as c:
+            c.execute("DELETE FROM bot2_panel_sessions WHERE chat_id=? AND message_id=?",
+                      (chat.id, q.message.message_id))
+            c.commit()
+        await q.answer()
+        await q.edit_message_text("پنل بسته شد.")
+        return
+    expires = touch_panel_session(path, chat.id, q.message.message_id, q.from_user.id)
+    schedule_panel_expiry(context, path, chat.id, q.message.message_id, q.from_user.id, expires)
     owner_only=data[1] in ("betrayal","betrayaltoggle","betrayalcount","betrayalwindow","betrayalaction","betrayalwarns","setbetrayal","permissions","permuser","permflip")
     if owner_only:
         permission = "manage"
@@ -1018,7 +1260,7 @@ async def management_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             except ValueError: pass
         try:
             await context.bot.send_message(OWNER_ID,
-                f"درخواست اشتراک PULSE BOT 2\nگروه: {chat.title or chat.id} ({chat.id})\nدرخواست: {months} ماه\nدرخواست‌کننده: {q.from_user.full_name} ({q.from_user.id})")
+                f"درخواست اشتراک PULSE\nگروه: {chat.title or chat.id} ({chat.id})\nدرخواست: {months} ماه\nدرخواست‌کننده: {q.from_user.full_name} ({q.from_user.id})")
             await q.answer("درخواست اشتراک برای پشتیبانی ارسال شد.")
         except TelegramError:
             await q.answer("ارسال درخواست ممکن نشد؛ ابتدا گفت‌وگوی خصوصی ربات را شروع کنید.",show_alert=True)
@@ -1058,6 +1300,12 @@ def register_management_handlers(app: Application, db_path: str) -> None:
     # This group runs before the older fallback handlers in bot2_app.py.
     app.add_handler(CommandHandler("panel",group_panel_command),group=-1)
     app.add_handler(CommandHandler("mute",group_mute_command),group=-1)
+    # Dedicated Persian panel shortcut runs before the catch-all group message handler.
+    # Same handler group ensures a panel message is processed only once.
+    # Inspect group text before the catch-all handler; the callback itself
+    # accepts only the exact Persian panel shortcuts.
+    panel_text = filters.ChatType.GROUPS & filters.TEXT
+    app.add_handler(MessageHandler(panel_text, group_panel_text_command), group=-4)
     app.add_handler(MessageHandler(filters.ChatType.GROUPS & filters.ALL & ~filters.StatusUpdate.ALL,
                                    moderation_and_text_handler),group=-3)
     app.add_handler(ChatMemberHandler(handle_chat_member,ChatMemberHandler.CHAT_MEMBER),group=-1)

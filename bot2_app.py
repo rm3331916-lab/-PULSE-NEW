@@ -1,7 +1,8 @@
-"""PULSE BOT 2 - independent group management application."""
+"""PULSE - independent group management application."""
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import logging
 import os
@@ -24,7 +25,7 @@ from telegram.ext import (
     MessageHandler, filters,
 )
 
-OWNER_ID = int(os.getenv("BOT2_OWNER_ID", "7361198009"))
+OWNER_ID = int(os.getenv("OWNER_ID") or os.getenv("BOT2_OWNER_ID") or "0")
 DB_PATH = Path(os.getenv("BOT2_DB_PATH", "data/pulse_bot2.sqlite3"))
 LOG = logging.getLogger("PULSE_BOT_2")
 FLOOD_WINDOW = 8.0
@@ -34,6 +35,7 @@ USER_ACTIVITY: dict[tuple[int, int], deque[float]] = defaultdict(deque)
 ADMIN_CACHE: dict[int, tuple[float, set[int]]] = {}
 REPEAT_ACTIVITY: dict[tuple[int, int], deque[str]] = defaultdict(deque)
 WELCOME_DEFAULT = "به گروه خوش آمدید، {name}."
+EXPECTED_BOT_USERNAME = os.getenv("EXPECTED_BOT_USERNAME", "PULSE_A2HAD_bot").strip().lstrip("@")
 
 # SQLite operations are deliberately small and local. No network calls are made here.
 def db() -> sqlite3.Connection:
@@ -152,13 +154,16 @@ def toggle(v: int) -> str:
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = update.effective_user
+    payload_handler = context.application.bot_data.get("mafia_start_payload_handler")
+    if payload_handler and await payload_handler(update, context):
+        return
     if update.effective_chat and update.effective_chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
         ensure_group(update.effective_chat.id, update.effective_chat.title or "")
-        await update.effective_message.reply_text("PULSE BOT 2 فعال است. برای مدیریت از /panel استفاده کنید.")
+        await update.effective_message.reply_text("ربات فعّال است. برای باز کردن پنل مدیریت، کلمهٔ «پنل» را بفرستید.")
         return
     owner = bool(user and is_owner(user.id))
     await update.effective_message.reply_text(
-        "PULSE | مرکز مدیریت گروه\n\n"
+        "مرکز مدیریت گروه\n\n"
         "برای افزودن ربات به گروه، آن را به گروه اضافه و به مدیر ارتقا دهید. "
         "برای کنترل کامل پیام‌ها، دسترسی حذف پیام و تنظیم Privacy Mode لازم است.",
         reply_markup=main_keyboard(owner),
@@ -166,32 +171,37 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.effective_message.reply_text(
-        "راهنمای PULSE BOT 2\n"
-        "/panel — پنل مدیریت\n/settings — تنظیمات گروه\n/security — امنیت گروه\n"
-        "/admins — فهرست مدیران\n/permissions — راهنمای دسترسی‌ها\n"
-        "/warn — اخطار به عضو (با ریپلای)\n/mute — سکوت عضو (با ریپلای)\n"
-        "/unmute — رفع سکوت (با ریپلای)\n/ban — مسدودسازی (با ریپلای)\n"
-        "/unban ID — رفع مسدودی با شناسه\n/kick — اخراج عضو (با ریپلای)\n"
-        "/welcome on|off — خوشامدگویی\n/filter کلمه | پاسخ — افزودن فیلتر\n/filters — فهرست فیلترها\n"
-        "/report — گزارش گروه\n/subscription — وضعیت اشتراک\n/support — پشتیبانی"
+        "راهنمای دستورهای فارسی\n"
+        "پنل — بازکردن پنل مدیریت\n"
+        "راهنما / کمک / دستورات — نمایش همین راهنما\n"
+        "تنظیمات — تنظیمات گروه | امنیت — تنظیمات امنیتی\n"
+        "مدیران — فهرست مدیران | مدیریت — ابزارهای مدیریت\n"
+        "آمار — آمار گروه | آیدی — شناسه و آمار کاربر\n"
+        "اخطار — با ریپلای روی پیام عضو\n"
+        "سکوت ۱۰ — سکوت ۱۰ دقیقه‌ای با ریپلای | رفع سکوت — با ریپلای\n"
+        "بن یا مسدود — مسدودسازی با ریپلای | اخراج — اخراج با ریپلای\n"
+        "رفع مسدودی شناسه — رفع مسدودی عضو\n"
+        "حذف — حذف پیامِ ریپلای‌شده\n"
+        "قفل لینک / باز کردن لینک | قفل فوروارد / باز کردن فوروارد\n"
+        "پاکسازی — ابزار پاکسازی | لینک — لینک دعوت | اشتراک — وضعیت اشتراک\n"
+        "برای فرمان‌های مدیریتی باید مدیر گروه باشید و ربات دسترسی لازم را داشته باشد."
     )
 
 async def ping(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await update.effective_message.reply_text("PULSE BOT 2: اتصال برقرار است.")
+    await update.effective_message.reply_text("اتصال برقرار است.")
 
 async def show_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.effective_message.reply_text(
-        f"User ID: {update.effective_user.id}\nChat ID: {update.effective_chat.id}"
+        f"شناسه کاربر: {update.effective_user.id}\nشناسه گروه: {update.effective_chat.id}"
     )
 
 async def panel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     chat = update.effective_chat
+    # Group /panel is handled by the scoped management panel handler.
     if chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
-        ensure_group(chat.id, chat.title or "")
-        if not await require_admin(update, context):
-            return
+        return
     await update.effective_message.reply_text(
-        "PULSE | پنل کنترل\nبخش موردنظر را انتخاب کنید:",
+        "پنل کنترل\nبخش موردنظر را انتخاب کنید:",
         reply_markup=main_keyboard(bool(update.effective_user and is_owner(update.effective_user.id))),
     )
 
@@ -232,7 +242,14 @@ async def owner_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     if not update.effective_user or not is_owner(update.effective_user.id):
         await update.effective_message.reply_text("این بخش فقط برای مالک ربات است.")
         return
-    await update.effective_message.reply_text("PULSE | پنل مالک", reply_markup=main_keyboard(True))
+    user = update.effective_user
+    label = f"@{html.escape(user.username)}" if user.username else "بدون یوزرنیم"
+    header = f'<a href="tg://user?id={user.id}">{label}</a>'
+    await update.effective_message.reply_text(
+        f"{header}\nپنل مالک",
+        reply_markup=main_keyboard(True),
+        parse_mode="HTML",
+    )
 
 async def support_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.effective_message.reply_text(
@@ -252,7 +269,7 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
     gid = chat.id
     s = settings(gid) if chat.type in (ChatType.GROUP, ChatType.SUPERGROUP) else {}
     if section == "home":
-        text = "PULSE | پنل کنترل\nبخش موردنظر را انتخاب کنید:"
+        text = "پنل کنترل\nبخش موردنظر را انتخاب کنید:"
         markup = main_keyboard(bool(update.effective_user and is_owner(update.effective_user.id)))
     elif section == "settings":
         text = ("تنظیمات گروه\n"
@@ -309,7 +326,10 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
         else:
             with db() as c:
                 count = c.execute("SELECT COUNT(*) FROM group_settings").fetchone()[0]
-            text = f"پنل مالک PULSE\nشناسه مالک: {OWNER_ID}\nگروه‌های ثبت‌شده: {count}\n\nدستورهای مالک:\n/grant CHAT_ID روز\n/revoke CHAT_ID"
+            opener = update.effective_user
+            label = f"@{html.escape(opener.username)}" if opener.username else "بدون یوزرنیم"
+            header = f'<a href="tg://user?id={opener.id}">{label}</a>'
+            text = f"{header}\nپنل مالک\nشناسه مالک: {OWNER_ID}\nگروه‌های ثبت‌شده: {count}\n\nدستورهای مالک:\n/grant CHAT_ID روز\n/revoke CHAT_ID"
             markup = InlineKeyboardMarkup([[InlineKeyboardButton("گزارش گروه‌ها", callback_data="do:groups")],
                                            [InlineKeyboardButton("بازگشت", callback_data="panel:home")]])
     else:
@@ -323,8 +343,10 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     q = update.callback_query
     if not q:
         return
-    await q.answer()
     data = q.data or ""
+    if not data.startswith(("panel:", "toggle:", "do:")):
+        return
+    await q.answer()
     chat = q.message.chat if q.message else None
     if data.startswith("panel:"):
         section = data.split(":",1)[1]
@@ -552,7 +574,7 @@ async def revoke_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     await update.effective_message.reply_text(f"اشتراک ویژه گروه {gid} لغو شد.")
 
 SPAM_PATTERNS = (
-    re.compile(r"(?:crypto|casino|betting|giveaway|airdrop|double your money|free prize)", re.I),
+    re.compile(r"(?:double your money|free prize|claim your prize|guaranteed profit|casino bonus|betting bonus|free crypto|limited time investment offer)", re.I),
 )
 
 async def cached_admin_ids(chat_id: int, bot) -> set[int]:
@@ -653,31 +675,16 @@ async def welcome_new_members(update: Update, context: ContextTypes.DEFAULT_TYPE
             pass
 
 async def post_init(app: Application) -> None:
-    commands = [
-        BotCommand("start","شروع و معرفی PULSE"),
-        BotCommand("help","راهنمای دستورها"),
-        BotCommand("panel","پنل مدیریت"),
-        BotCommand("settings","تنظیمات گروه"),
-        BotCommand("security","امنیت و ضداسپم"),
-        BotCommand("lock","قفل لینک، فوروارد یا سیل"),
-        BotCommand("admins","فهرست مدیران"),
-        BotCommand("permissions","راهنمای دسترسی‌ها"),
-        BotCommand("warn","ثبت اخطار با ریپلای"),
-        BotCommand("mute","محدودکردن عضو با ریپلای"),
-        BotCommand("unmute","رفع محدودیت با ریپلای"),
-        BotCommand("ban","مسدودسازی با ریپلای"),
-        BotCommand("unban","رفع مسدودی با شناسه"),
-        BotCommand("kick","اخراج عضو با ریپلای"),
-        BotCommand("welcome","تنظیم خوشامدگویی"),
-        BotCommand("filter","افزودن فیلتر کلمه"),
-        BotCommand("filters","فهرست فیلترها"),
-        BotCommand("unfilter","حذف فیلتر کلمه"),
-        BotCommand("report","گزارش گروه"),
-        BotCommand("subscription","وضعیت اشتراک"),
-        BotCommand("support","ارتباط با پشتیبانی"),
-        BotCommand("ping","بررسی اتصال"),
-        BotCommand("id","نمایش شناسه‌ها"),
-    ]
+    me = await app.bot.get_me()
+    actual_username = (me.username or "").casefold()
+    expected_username = EXPECTED_BOT_USERNAME.casefold()
+    if not expected_username or actual_username != expected_username:
+        raise RuntimeError(
+            "BOT_TOKEN identity mismatch: expected @" + EXPECTED_BOT_USERNAME +
+            ", received @" + (me.username or "unknown") + ". Polling was not started."
+        )
+    # Telegram slash-command identifiers only support Latin letters; keep the menu empty and expose Persian text shortcuts instead.
+    commands = []
     await app.bot.set_my_commands(commands, scope=BotCommandScopeDefault())
     await app.bot.set_my_commands(commands, scope=BotCommandScopeAllGroupChats())
 
@@ -685,14 +692,32 @@ def build_application(token: str) -> Application:
     app = Application.builder().token(token).post_init(post_init).build()
     from pulse.group_management import register_management_handlers
     register_management_handlers(app, str(DB_PATH))
-    # Moderation is registered in an earlier handler group so it runs before ordinary commands.
+    # All game modules share this Application and its single polling loop.
+    from games.guess_number import register_guess_number_handlers
+    from games.tic_tac_toe import register_tictactoe_handlers
+    from games.mafia import register_mafia_handlers, handle_mafia_start_payload
+    from pulse_cat_mouse import register_cat_mouse_handlers
+    from pulse.games.truth_dare import register_handlers as register_truth_dare_handlers
+    from fast_reaction import register_fast_reaction_handlers
+    from rock_paper_scissors import register_rps_handlers
+
+    app.bot_data["mafia_start_payload_handler"] = handle_mafia_start_payload
+    register_guess_number_handlers(app)
+    register_tictactoe_handlers(app)
+    register_mafia_handlers(app)
+    register_cat_mouse_handlers(app)
+    register_truth_dare_handlers(app)
+    register_fast_reaction_handlers(app)
+    register_rps_handlers(app)
+
+    # Moderation is evaluated before ordinary command handlers.
     app.add_handler(MessageHandler(filters.ALL & ~filters.StatusUpdate.ALL, moderation_handler), group=-2)
     app.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, welcome_new_members), group=-1)
     handlers = [
         ("start",start),("help",help_command),("ping",ping),("id",show_id),
         ("panel",panel),("settings",settings_command),("security",security_command),
         ("admins",admins_command),("permissions",permissions_command),("owner",owner_command),
-        ("support",support_command),("warn",warn_command),("mute",mute_command),
+        ("support",support_command),("warn",warn_command),
         ("unmute",unmute_command),("ban",ban_command),("unban",unban_command),
         ("kick",kick_command),("welcome",welcome_command),("filter",filter_command),
         ("filters",filters_command),("unfilter",unfilter_command),("lock",lock_command),("report",report_command),("subscription",subscription_command),
@@ -700,16 +725,32 @@ def build_application(token: str) -> Application:
     ]
     for name, callback in handlers:
         app.add_handler(CommandHandler(name,callback))
-    app.add_handler(CallbackQueryHandler(callback_handler))
+    # میان‌برهای فارسی؛ نام فرمان‌های رسمی تلگرام نمی‌تواند فارسی باشد.
+    # Persian text shortcuts are available in private chat too; group shortcuts are
+    # handled by pulse.group_management to avoid duplicate replies.
+    app.add_handler(MessageHandler(
+        filters.ChatType.PRIVATE & filters.TEXT &
+        filters.Regex(re.compile(r"^\s*(?:پنل|پنل\s+مدیریت)[؟?!،,.…]*\s*$")),
+        panel,
+    ))
+    app.add_handler(MessageHandler(
+        filters.ChatType.PRIVATE & filters.TEXT &
+        filters.Regex(re.compile(r"^\s*(?:راهنما|کمک|دستورات)[؟?!،,.…]*\s*$")),
+        help_command,
+    ))
+    # Legacy panel callback handler must not intercept game callback data.
+    app.add_handler(CallbackQueryHandler(callback_handler), group=10)
     return app
 
 def main() -> None:
-    token = os.getenv("BOT2_TOKEN") or os.getenv("BOT_TOKEN")
+    token = os.getenv("BOT_TOKEN", "").strip()
     if not token:
-        raise RuntimeError("BOT2_TOKEN is missing. Add the second bot token in Railway Variables.")
+        raise RuntimeError("BOT_TOKEN is required for the single PULSE bot.")
+    if OWNER_ID <= 0:
+        raise RuntimeError("Set OWNER_ID (or BOT2_OWNER_ID) to the real Telegram owner ID before starting.")
     init_db()
     application = build_application(token)
-    LOG.info("PULSE BOT 2 starting; owner=%s; database=%s", OWNER_ID, DB_PATH)
+    LOG.info("PULSE starting; owner=%s; database=%s", OWNER_ID, DB_PATH)
     application.run_polling(allowed_updates=Update.ALL_TYPES)
 
 if __name__ == "__main__":
