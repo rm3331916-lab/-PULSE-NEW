@@ -1076,6 +1076,14 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         elif key in allowed_flags:
             current = get_panel_flags(chat.id).get(key, 0)
             set_panel_flag(chat.id, key, 0 if current else 1)
+        elif key in {
+            "auto_lock", "auto_cleanup", "strict_primary", "strict_secondary",
+            "global_lock", "clear_rank_on_leave", "send_as_title", "poll_status",
+            "return_invite", "delete_bot_messages", "speaker_auto_chat",
+            "speaker_auto_mode", "speaker_reactive",
+        }:
+            await q.answer("این گزینه هنوز به عملکرد واقعی متصل نشده و فعال نشده است.", show_alert=True)
+            return
         else:
             await q.answer("این گزینه شناخته‌شده نیست.", show_alert=True)
             return
