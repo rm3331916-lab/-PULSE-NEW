@@ -16,6 +16,12 @@ from typing import Optional
 from zoneinfo import ZoneInfo
 
 from pulse.ai_moderation import analyze_message, ai_moderation_configured
+from pulse.user_intelligence import (
+    register_user_intelligence, member_report, suspicious_member_check,
+    member_statistics, active_members, member_topics,
+)
+from pulse.games.truth_dare import truthdare_command
+from pulse.voice.handlers import voice_test_command, voice_stop_command
 
 from telegram import (
     Update, InlineKeyboardButton, InlineKeyboardMarkup, BotCommand, MessageEntity,
@@ -59,6 +65,10 @@ PERSIAN_COMMAND_ALIASES = {
     "اشتراک": "subscription", "اتصال": "ping", "شناسه": "id",
     "شناسه گروه": "id", "آیدی": "id", "آمار کاربر": "id", "حذف اخطار": "clearwarn", "لغو اخطار": "clearwarn", "پاک کردن اخطار": "clearwarn",
     "آمار": "report", "آمار گروه": "report",
+    "شناسایی عضو": "member_report", "پرونده عضو": "member_report", "گزارش عضو": "member_report",
+    "بررسی عضو": "suspicious_member_check", "آمار اعضا": "member_statistics",
+    "اعضای فعال": "active_members", "تحلیل پیام": "member_topics",
+    "حقیقت و جرأت": "truthdare", "آزمایش صدا": "voicetest", "توقف صدا": "voicestop",
 }
 
 def fancy_button_label(text: str) -> str:
@@ -524,10 +534,10 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.effective_message.reply_text(panel_header("مرکز مدیریت PULSE", update, "بخش موردنظر را انتخاب کن."), reply_markup=main_keyboard(bool(user and is_owner(user.id))), parse_mode="HTML")
 
 HELP_PAGES = [
-    ("شروع و راه‌اندازی", "ربات را به گروه اضافه کن و از بخش مدیران تلگرام، آن را مدیر کن. برای حذف پیام‌ها و محدودکردن اعضا، مجوزهای مربوط را فعال کن.\n\nبعد از نصب، در گروه «پنل» را بفرست و بخش موردنظرت را با دکمه‌ها باز کن."),
-    ("مدیریت اعضا", "برای اخطار، سکوت، رفع سکوت، مسدودسازی یا اخراج، روی پیام همان عضو ریپلای کن و دستور مربوط را بفرست.\n\nنمونه‌ها:\n• /warn — ثبت اخطار\n• /mute 10 — محدودیت ۱۰ دقیقه‌ای\n• /unmute — برداشتن محدودیت\n• /ban — مسدودسازی\n• /kick — اخراج\n• /unban 123456 — رفع مسدودی با شناسه عددی"),
-    ("خوشامدگویی و فیلتر", "برای روشن‌کردن خوشامدگویی /welcome on و برای خاموش‌کردن /welcome off را بفرست.\n\nساخت پاسخ خودکار:\n/filter کلمه | پاسخ\nمثال: /filter سلام | سلام، خوش اومدی!\nبرای دیدن فیلترها /filters و برای حذف /unfilter کلمه را بفرست."),
-    ("امنیت، بازی و صدا", "در پنل امنیت، دکمه‌های ضداسپم، ضدسیل، قفل لینک و قفل فوروارد را روشن یا خاموش کن؛ وضعیت روی خود دکمه دیده می‌شود.\n\nبرای بازی /truthdare را بفرست و مراحل را در همان پیام دنبال کن.\n\nبرای صدای PULSE ACCOUNT، ویس‌چت را فعال و حساب صوتی را عضو گروه کن؛ سپس /voicetest را بفرست. برای توقف /voicestop را اجرا کن.")
+    ("شروع و راه‌اندازی", "ربات را به گروه اضافه کن و از بخش مدیران تلگرام، آن را مدیر کن. برای حذف پیام‌ها و محدودکردن اعضا، مجوزهای مربوط را فعال کن.\n\nبعد از نصب، در گروه «پنل» را بفرست و بخش موردنظرت را با دکمه‌ها باز کن. همه دستورهای قابل استفاده برای اعضا به‌صورت عبارت فارسی هستند."),
+    ("مدیریت اعضا و شناسایی", "برای اخطار، سکوت، رفع سکوت، مسدودسازی یا اخراج، روی پیام همان عضو پاسخ بده و عبارت فارسی مربوط را بفرست.\n\nنمونه‌ها:\n• اخطار — ثبت اخطار\n• سکوت ۱۰ — محدودیت ۱۰ دقیقه‌ای\n• رفع سکوت — برداشتن محدودیت\n• بن — مسدودسازی\n• اخراج — اخراج عضو\n• رفع مسدودی ۱۲۳۴۵۶ — رفع مسدودی با شناسه\n\nبرای پرونده و بررسی عضو، روی پیام او پاسخ بده و «پرونده عضو» یا «بررسی عضو» را بفرست. همچنین «آمار اعضا» و «اعضای فعال» گزارش گروه را نمایش می‌دهند."),
+    ("خوشامدگویی و فیلتر", "برای تنظیم خوشامدگویی، عبارت «خوشامدگویی» را همراه گزینه موردنظر بفرست.\n\nساخت پاسخ خودکار:\nفیلتر کلمه | پاسخ\nمثال: فیلتر سلام | سلام، خوش اومدی!\nبرای دیدن فیلترها «فیلترها» و برای حذف «حذف فیلتر کلمه» را بفرست."),
+    ("امنیت، تحلیل، بازی و صدا", "در پنل امنیت، دکمه‌های ضداسپم، ضدسیل، قفل لینک و قفل فوروارد را روشن یا خاموش کن؛ وضعیت روی خود دکمه دیده می‌شود.\n\nبرای تحلیل موضوعات پیام، روی پیام عضو پاسخ بده و «تحلیل پیام» را بفرست. این قابلیت فقط الگوهای قابل مشاهده را بررسی می‌کند و شخصیت یا هویت واقعی افراد را تشخیص نمی‌دهد.\n\nبرای بازی «حقیقت و جرأت» را بفرست و مراحل را در همان پیام دنبال کن.\n\nبرای صدای PULSE ACCOUNT، ویس‌چت را فعال و حساب صوتی را عضو گروه کن؛ سپس «آزمایش صدا» را بفرست. برای توقف «توقف صدا» را اجرا کن.")
 ]
 def help_keyboard(page: int) -> InlineKeyboardMarkup:
     row = []
@@ -1813,41 +1823,14 @@ async def welcome_new_members(update: Update, context: ContextTypes.DEFAULT_TYPE
             pass
 
 async def post_init(app: Application) -> None:
-    """Publish the unified command list for the single PULSE bot."""
-    commands = [
-        BotCommand("start", "شروع و معرفی PULSE"),
-        BotCommand("help", "راهنمای دستورها"),
-        BotCommand("panel", "پنل مدیریت گروه"),
-        BotCommand("install", "نصب گروه توسط سازنده"),
-        BotCommand("nickname", "تنظیم لقب پاسخ آزمایشی ربات"),
-        BotCommand("settings", "تنظیمات گروه"),
-        BotCommand("security", "امنیت و ضداسپم"),
-        BotCommand("lock", "قفل لینک، فوروارد یا سیل"),
-        BotCommand("admins", "فهرست مدیران"),
-        BotCommand("permissions", "راهنمای دسترسی‌ها"),
-        BotCommand("warn", "ثبت اخطار با ریپلای، شناسه یا نام کاربری"),
-        BotCommand("clearwarn", "پاک‌کردن اخطارهای عضو"),
-        BotCommand("mute", "محدودکردن عضو با ریپلای"),
-        BotCommand("unmute", "رفع محدودیت با ریپلای"),
-        BotCommand("ban", "مسدودسازی با ریپلای"),
-        BotCommand("unban", "رفع مسدودی با شناسه"),
-        BotCommand("kick", "اخراج عضو با ریپلای"),
-        BotCommand("welcome", "تنظیم خوشامدگویی"),
-        BotCommand("filter", "افزودن فیلتر کلمه"),
-        BotCommand("filters", "فهرست فیلترها"),
-        BotCommand("unfilter", "حذف فیلتر کلمه"),
-        BotCommand("report", "گزارش گروه"),
-        BotCommand("subscription", "وضعیت اشتراک"),
-        BotCommand("support", "ارتباط با پشتیبانی"),
-        BotCommand("ping", "بررسی اتصال"),
-        BotCommand("id", "نمایش شناسه‌ها"),
-        BotCommand("groupid", "شناسه گروه"),
-        BotCommand("truthdare", "بازی حقیقت و جرأت"),
-        BotCommand("voicetest", "آزمایش صدای PULSE ACCOUNT"),
-        BotCommand("voicestop", "توقف پخش صدا"),
-    ]
-    await app.bot.set_my_commands(commands, scope=BotCommandScopeDefault())
-    await app.bot.set_my_commands(commands, scope=BotCommandScopeAllGroupChats())
+    """Hide Latin-only slash commands; Persian plain-text aliases are the user interface.
+
+    Telegram's Bot API restricts slash-command names to Latin lowercase letters,
+    digits and underscores, so Persian commands are implemented as ordinary
+    Persian text messages instead of invalid slash commands.
+    """
+    await app.bot.set_my_commands([], scope=BotCommandScopeDefault())
+    await app.bot.set_my_commands([], scope=BotCommandScopeAllGroupChats())
 
 
 async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1868,6 +1851,11 @@ async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE)
         "kick": kick_command, "welcome": welcome_command, "filter": filter_command,
         "filters": filters_command, "unfilter": unfilter_command, "lock": lock_command,
         "report": report_command, "subscription": subscription_command,
+        "member_report": member_report, "suspicious_member_check": suspicious_member_check,
+        "member_statistics": member_statistics, "active_members": active_members,
+        "member_topics": member_topics,
+        "truthdare": truthdare_command, "voicetest": voice_test_command,
+        "voicestop": voice_stop_command,
     }
     callback = callbacks.get(command_name)
     if callback:
@@ -1877,6 +1865,7 @@ async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE)
 def register_handlers(application: Application) -> None:
     """Attach all group-management features to the one shared Telegram application."""
     init_db()
+    register_user_intelligence(application)
     application.add_handler(
         MessageHandler(filters.ALL, preinstall_gate),
         group=-3,
