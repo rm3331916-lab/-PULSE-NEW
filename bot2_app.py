@@ -1922,8 +1922,10 @@ async def welcome_set_command(update: Update, context: ContextTypes.DEFAULT_TYPE
     raw = re.sub(r"(?is)^تنظیم\s+خوشامدگویی\s*", "", message.text or "", count=1).strip()
     reply = message.reply_to_message
     media_type, media_file_id = _welcome_media(reply)
-    raw = re.sub(r"^(?:بدون\s+ریپلای\s+)?(?:متن\s+تصادفی\s*)", "", raw).strip()
-    raw = re.sub(r"^(?:با\s+ریپلای\s+رسانه\s+)?(?:کپشن\s+تصادفی\s*)", "", raw).strip()
+    raw = re.sub(r"^بدون\s+ریپلای\s*", "", raw).strip()
+    raw = re.sub(r"^متن\s+تصادفی\s*", "", raw).strip()
+    raw = re.sub(r"^با\s+ریپلای\s+رسانه\s*", "", raw).strip()
+    raw = re.sub(r"^کپشن\s+تصادفی\s*", "", raw).strip()
     if media_type:
         captions = _welcome_templates(raw or (reply.caption or ""), WELCOME_CAPTION_DEFAULTS)
         with db() as c:
