@@ -2240,6 +2240,15 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     if data.startswith("adminrights:"):
         await admin_rights_callback(update, context)
         return
+    if data.startswith("adminbotperm:"):
+        await admin_bot_permission_callback(update, context)
+        return
+    if data.startswith("adminaccess:"):
+        await admin_access_callback(update, context)
+        return
+    if data.startswith("special:"):
+        await special_member_callback(update, context)
+        return
     if data.startswith(("panel:", "toggle:", "stats:", "do:", "list:", "lock:", "forcejoin:", "botstatus:", "forwardstatus:", "anti_betrayal:")) and chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
         if not await is_group_installed(chat.id):
             await q.answer("ابتدا سازنده باید دستور نصب را اجرا و اشتراک را فعال کند.", show_alert=True)
@@ -3232,6 +3241,8 @@ def _welcome_media(message):
         return None, None
     if message.photo:
         return "photo", message.photo[-1].file_id
+    if message.sticker:
+        return "sticker", message.sticker.file_id
     for kind in ("video", "animation", "document", "audio", "voice"):
         item = getattr(message, kind, None)
         if item:
@@ -3511,13 +3522,18 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
     # A message containing another user's username must use the exact action
     # selected for the username lock, even when broader text/link locks also
     # match the same message.
+    # Special members bypass content locks temporarily; anti-flood, anti-spam
+    # and AI moderation remain active as separate safety protections.
+    special_exempt = is_special_member(chat.id, user.id)
+    if special_exempt:
+        matched_locks = []
     if "username" in matched_locks:
         matched_locks = ["username"] + [key for key in matched_locks if key != "username"]
     forward_origin = getattr(msg, "forward_origin", None)
     origin_type = getattr(forward_origin, "type", "") if forward_origin is not None else ""
     origin_type = getattr(origin_type, "value", origin_type)
     origin_type = str(origin_type).lower().rsplit(".", 1)[-1]
-    forward_matches = bool(forward_origin) and (
+    forward_matches = (not special_exempt) and bool(forward_origin) and (
         bool(s.get("forward_all_enabled", 0))
         or (bool(s.get("forward_channel_enabled", 0)) and origin_type == "channel")
         or (bool(s.get("forward_user_enabled", 0)) and origin_type in ("user", "hidden_user"))
@@ -3714,7 +3730,10 @@ async def welcome_new_members(update: Update, context: ContextTypes.DEFAULT_TYPE
                 media_type = saved["media_type"]
                 sender = getattr(context.bot, "send_" + media_type, None)
                 if sender:
-                    await sender(chat_id=chat.id, **{media_type: saved["media_file_id"]}, caption=caption or None)
+                    if media_type == "sticker":
+                        await sender(chat_id=chat.id, sticker=saved["media_file_id"])
+                    else:
+                        await sender(chat_id=chat.id, **{media_type: saved["media_file_id"]}, caption=caption or None)
             else:
                 templates = [x for x in ((saved["text_templates"] if saved else "") or "").split("\n") if x]
                 template = random.choice(templates) if templates else "به گروه {groupname} خوش آمدی، {username}."
@@ -3758,7 +3777,9 @@ async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE)
         "bot_status_limited": bot_status_limited_command, "bot_status_blocked": bot_status_blocked_command,
         "forward_status_channel": forward_status_channel_command, "forward_status_user": forward_status_user_command, "forward_status_all": forward_status_all_command,
         "panel": panel, "settings": settings_command, "username": username_lock_command, "security": security_command, "anti_betrayal": anti_betrayal_command,
-        "admins": admins_command, "admin_panel": admin_panel_command, "demote_admin": demote_admin_command, "owner": owner_command,
+        "admins": admins_command, "admin_panel": admin_panel_command, "demote_admin": demote_admin_command,
+        "admin_access": admin_access_command, "special_member": special_member_command, "special_revoke": special_revoke_command,
+        "owner": owner_command,
         "support": support_command, "warn": warn_command, "clearwarn": clearwarn_command, "mute": mute_command,
         "welcome_enable": welcome_enable_command, "welcome_disable": welcome_disable_command,
         "welcome_set": welcome_set_command, "welcome_delete": welcome_delete_command,
@@ -3814,6 +3835,7 @@ def register_handlers(application: Application) -> None:
         ("link_enable", link_lock_enable_command), ("link_disable", link_lock_disable_command),
         ("username_enable", username_lock_enable_command), ("username_disable", username_lock_disable_command), ("photo_enable", photo_lock_enable_command), ("photo_disable", photo_lock_disable_command), ("gif_enable", gif_lock_enable_command), ("gif_disable", gif_lock_disable_command), ("security", security_command),
         ("admins", admins_command), ("admin_panel", admin_panel_command), ("demote_admin", demote_admin_command),
+        ("admin_access", admin_access_command), ("special_member", special_member_command), ("special_revoke", special_revoke_command),
         ("owner", owner_command), ("support", support_command), ("warn", warn_command),
         ("mute", mute_command), ("unmute", unmute_command), ("ban", ban_command),
         ("unban", unban_command), ("kick", kick_command), ("welcome", welcome_command),
