@@ -144,6 +144,18 @@ def set_lock_action(chat_id: int, key: str, action: int) -> None:
             c.execute("UPDATE group_settings SET lock_forward=? WHERE chat_id=?", (int(action != 0), chat_id))
         c.commit()
 
+def select_message_lock_action(matches: list[str], current_settings: dict) -> tuple[Optional[str], int]:
+    """Resolve the first enabled matching lock and its configured action."""
+    for lock_key in matches:
+        field = LOCK_ACTION_FIELDS.get(lock_key)
+        if not field:
+            continue
+        selected_action = int(current_settings.get(field, 0) or 0)
+        if selected_action in LOCK_ACTIONS and selected_action != 0:
+            return lock_key, selected_action
+    return None, 0
+
+
 def message_lock_matches(msg, text: str) -> list[str]:
     """Return all message categories that match, from most specific to broadest."""
     matches = []
@@ -1567,17 +1579,6 @@ async def preinstall_gate(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     # Before installation or after expiry, the bot remains silent in this group.
     raise ApplicationHandlerStop
 
-async def delete_username_lock_message(msg, chat_id: int) -> None:
-    """Delete a message containing another user's username without punishing its sender."""
-    try:
-        await msg.delete()
-        with db() as c:
-            c.execute("UPDATE activity SET deleted=deleted+1 WHERE chat_id=?", (chat_id,))
-            c.commit()
-    except TelegramError as exc:
-        LOG.warning("Could not delete message for username lock in %s: %s", chat_id, exc)
-
-
 async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     msg, chat = update.effective_message, update.effective_chat
     # Prefer the sender attached to the message itself; this is the Telegram
@@ -1637,16 +1638,12 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
     reason: Optional[str] = None
     action = 0
     matched_locks = message_lock_matches(msg, text)
+    # A message containing another user's username must use the exact action
+    # selected for the username lock, even when broader text/link locks also
+    # match the same message.
     if "username" in matched_locks:
-        # Username violations are always delete-only. Ignore the panel action
-        # and return before any other matching lock can ban, warn, or mute.
-        await delete_username_lock_message(msg, chat.id)
-        return
-    for lock_key in matched_locks:
-        selected_action = int(s.get(LOCK_ACTION_FIELDS[lock_key], 0) or 0)
-        if selected_action:
-            reason, action = lock_key, selected_action
-            break
+        matched_locks = ["username"] + [key for key in matched_locks if key != "username"]
+    reason, action = select_message_lock_action(matched_locks, s)
     if reason:
         LOG.info(
             "Moderation matched chat=%s user=%s reason=%s action=%s",

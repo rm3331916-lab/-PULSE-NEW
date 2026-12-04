@@ -121,23 +121,36 @@ class LockPanelTests(unittest.TestCase):
         message = fake_message(from_user=sender, text=value)
         self.assertIn("username", bot2_app.message_lock_matches(message, value))
 
-    def test_username_lock_deletes_message_without_any_other_action(self):
-        from unittest.mock import AsyncMock
+    def test_username_lock_uses_each_selected_action(self):
+        matches = ["username", "persian", "text"]
+        for action in (1, 2, 3, 4):
+            with self.subTest(action=action):
+                current = {"lock_username_action": action, "lock_persian_action": 1, "lock_text_action": 1}
+                self.assertEqual(
+                    bot2_app.select_message_lock_action(matches, current),
+                    ("username", action),
+                )
 
-        with tempfile.TemporaryDirectory() as directory:
-            database = Path(directory) / "username-lock.sqlite3"
-            with patch.object(bot2_app, "DB_PATH", database):
-                bot2_app.init_db()
-                bot2_app.ensure_group(-100123, "test")
-                message = SimpleNamespace(delete=AsyncMock())
-                asyncio.run(bot2_app.delete_username_lock_message(message, -100123))
-                message.delete.assert_awaited_once_with()
-                self.assertEqual(bot2_app.settings(-100123)["lock_username_action"], 0)
-                with bot2_app.db() as connection:
-                    deleted = connection.execute(
-                        "SELECT deleted FROM activity WHERE chat_id=?", (-100123,)
-                    ).fetchone()[0]
-                self.assertEqual(deleted, 1)
+    def test_username_lock_can_be_disabled(self):
+        matches = ["username"]
+        self.assertEqual(
+            bot2_app.select_message_lock_action(matches, {"lock_username_action": 0}),
+            (None, 0),
+        )
+
+    def test_username_lock_takes_priority_over_broader_matching_locks(self):
+        matches = ["link", "username", "persian", "text"]
+        reordered = ["username"] + [key for key in matches if key != "username"]
+        current = {
+            "lock_link_action": 1,
+            "lock_username_action": 4,
+            "lock_persian_action": 2,
+            "lock_text_action": 3,
+        }
+        self.assertEqual(
+            bot2_app.select_message_lock_action(reordered, current),
+            ("username", 4),
+        )
 
     def test_lock_action_notices_describe_link_mute_and_ban(self):
         user = SimpleNamespace(id=123456, full_name="Test User", username="testuser")
