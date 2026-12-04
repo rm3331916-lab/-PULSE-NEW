@@ -1897,6 +1897,15 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                     f'تأیید شد؛ <a href="tg://user?id={target_id}">{html.escape(person.full_name or str(target_id))}</a> اکنون مدیر گروه است و مجوزهای انتخاب‌شده ثبت شد.',
                     reply_markup=panel_footer([]), parse_mode="HTML",
                 )
+                try:
+                    await context.bot.send_message(
+                        chat_id=chat.id,
+                        text=f'『𓆩 <a href="tg://user?id={target_id}">{html.escape(person.full_name or str(target_id))}</a> در این گروه مدیر شد 𓆪』',
+                        parse_mode="HTML",
+                        disable_web_page_preview=True,
+                    )
+                except TelegramError as notify_exc:
+                    LOG.warning("Admin promotion succeeded but group notification failed for %s in %s: %s", target_id, chat.id, notify_exc)
             except ValueError as exc:
                 await q.answer(str(exc), show_alert=True)
             except TelegramError as exc:
