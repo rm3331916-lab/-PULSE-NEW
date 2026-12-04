@@ -75,6 +75,15 @@ def init_user_intelligence_db() -> None:
             "CREATE INDEX IF NOT EXISTS idx_ui_username "
             "ON ui_member_stats(chat_id, username)"
         )
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS ui_topic_counts (
+                chat_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                topic TEXT NOT NULL,
+                count INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(chat_id,user_id,topic)
+            )
+        """)
 
 
 def _today() -> str:
@@ -83,6 +92,12 @@ def _today() -> str:
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _topic_labels(text: str) -> list[str]:
+    lowered = text.casefold()
+    return [name for name, words in TOPIC_TERMS.items()
+            if any(word in lowered for word in words)]
 
 
 def _risk(row: sqlite3.Row) -> tuple[int, list[str]]:
@@ -176,6 +191,12 @@ async def observe_message(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             len(PERSIAN_RE.findall(text)), len(LATIN_RE.findall(text)), promo,
             digest, len(text),
         ))
+        for topic in _topic_labels(text):
+            conn.execute("""
+                INSERT INTO ui_topic_counts(chat_id,user_id,topic,count)
+                VALUES(?,?,?,1)
+                ON CONFLICT(chat_id,user_id,topic) DO UPDATE SET count=count+1
+            """, (chat.id, user.id, topic))
         conn.commit()
 
 
@@ -340,17 +361,29 @@ async def member_topics(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     if error:
         await message.reply_text(error)
         return
-    # Raw messages are intentionally not retained; topic labels can be derived
-    # only from a message supplied as a reply in this request.
     replied = message.reply_to_message
     sample = (replied.text or replied.caption or "") if replied else ""
-    if not sample:
-        await message.reply_text("برای دسته‌بندی موضوع پیام، روی همان پیام پاسخ بده.")
+    if sample:
+        labels = _topic_labels(sample)
+        result = "، ".join(labels) if labels else "موضوع مشخصی در این پیام پیدا نشد"
+        await message.reply_text(
+            f"دسته‌بندی موضوعی همین پیام: {result}\n"
+            "این دسته‌بندی درباره متن است، نه شخصیت یا ویژگی واقعی نویسنده."
+        )
         return
-    await message.reply_text(
-        f"دسته‌بندی موضوعی همین پیام: {_topic_summary(sample)}\n"
-        "این دسته‌بندی درباره متن است، نه شخصیت یا ویژگی واقعی نویسنده."
-    )
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT topic,count FROM ui_topic_counts WHERE chat_id=? AND user_id=? "
+            "ORDER BY count DESC LIMIT 5",
+            (chat.id, target_id),
+        ).fetchall()
+    if not rows:
+        await message.reply_text("برای این عضو هنوز پیام کافی جهت دسته‌بندی موضوعی ثبت نشده است.")
+        return
+    lines = [f"موضوعات پرتکرار پیام‌های ثبت‌شده برای شناسه {target_id}:"]
+    lines.extend(f"• {row['topic']}: {row['count']} پیام" for row in rows)
+    lines.append("این آمار فقط موضوعات متنیِ قابل مشاهده را نشان می‌دهد، نه شخصیت فرد را.")
+    await message.reply_text("\n".join(lines))
 
 
 def register_user_intelligence(application: Application) -> None:
