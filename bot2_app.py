@@ -625,6 +625,24 @@ def init_db() -> None:
                 c.execute(f"ALTER TABLE group_settings ADD COLUMN {field} INTEGER NOT NULL DEFAULT {default}")
             except sqlite3.OperationalError:
                 pass
+        # Independent toggles for advanced settings page 2. Migrate legacy
+        # single-choice values only when these columns are first introduced.
+        independent_defaults = {
+            "bot_status_limited_enabled": 0,
+            "bot_status_blocked_enabled": 1,
+            "forward_channel_enabled": 0,
+            "forward_user_enabled": 0,
+            "forward_all_enabled": 1,
+        }
+        existing_columns = {row["name"] for row in c.execute("PRAGMA table_info(group_settings)").fetchall()}
+        added_independent_columns = False
+        for field, default in independent_defaults.items():
+            if field not in existing_columns:
+                c.execute(f"ALTER TABLE group_settings ADD COLUMN {field} INTEGER NOT NULL DEFAULT {default}")
+                added_independent_columns = True
+        if added_independent_columns:
+            c.execute("UPDATE group_settings SET bot_status_limited_enabled=CASE WHEN bot_status_mode=1 THEN 1 ELSE 0 END, bot_status_blocked_enabled=CASE WHEN bot_status_mode=2 THEN 1 ELSE 0 END")
+            c.execute("UPDATE group_settings SET forward_channel_enabled=CASE WHEN forward_status_mode=1 THEN 1 ELSE 0 END, forward_user_enabled=CASE WHEN forward_status_mode=2 THEN 1 ELSE 0 END, forward_all_enabled=CASE WHEN forward_status_mode=3 THEN 1 ELSE 0 END")
         for field in LOCK_ACTION_FIELDS.values():
             # New groups default to deleting links and usernames; existing saved
             # values (including an intentional "off") must survive restarts.
@@ -812,13 +830,13 @@ def settings_submenu_keyboard(section: str = "advanced_settings") -> InlineKeybo
     rows.append([InlineKeyboardButton(fancy_button_label("تایید و برگشت"), callback_data="panel:settings")])
     return InlineKeyboardMarkup(rows)
 
-def advanced_settings_page2_keyboard(bot_mode: int, forward_mode: int) -> InlineKeyboardMarkup:
+def advanced_settings_page2_keyboard(s: dict) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton(fancy_button_label(f"{toggle(int(bot_mode == 1))} وضعیت ربات محدود"), callback_data="botstatus:set:1")],
-        [InlineKeyboardButton(fancy_button_label(f"{toggle(int(bot_mode == 2))} وضعیت ربات مسدود"), callback_data="botstatus:set:2")],
-        [InlineKeyboardButton(fancy_button_label(f"{toggle(int(forward_mode == 1))} وضعیت فوروارد کانال"), callback_data="forwardstatus:set:1")],
-        [InlineKeyboardButton(fancy_button_label(f"{toggle(int(forward_mode == 2))} وضعیت فوروارد کاربر"), callback_data="forwardstatus:set:2")],
-        [InlineKeyboardButton(fancy_button_label(f"{toggle(int(forward_mode == 3))} وضعیت فوروارد کلی"), callback_data="forwardstatus:set:3")],
+        [InlineKeyboardButton(fancy_button_label(f"{toggle(int(s.get('bot_status_limited_enabled', 0)))} وضعیت ربات محدود"), callback_data="botstatus:toggle:limited")],
+        [InlineKeyboardButton(fancy_button_label(f"{toggle(int(s.get('bot_status_blocked_enabled', 0)))} وضعیت ربات مسدود"), callback_data="botstatus:toggle:blocked")],
+        [InlineKeyboardButton(fancy_button_label(f"{toggle(int(s.get('forward_channel_enabled', 0)))} وضعیت فوروارد کانال"), callback_data="forwardstatus:toggle:channel")],
+        [InlineKeyboardButton(fancy_button_label(f"{toggle(int(s.get('forward_user_enabled', 0)))} وضعیت فوروارد کاربر"), callback_data="forwardstatus:toggle:user")],
+        [InlineKeyboardButton(fancy_button_label(f"{toggle(int(s.get('forward_all_enabled', 0)))} وضعیت فوروارد کلی"), callback_data="forwardstatus:toggle:all")],
         [InlineKeyboardButton(fancy_button_label("صفحه قبل"), callback_data="panel:advanced_settings")],
         [InlineKeyboardButton(fancy_button_label("تایید و برگشت"), callback_data="panel:settings")],
     ])
@@ -1204,8 +1222,8 @@ def set_bot_status_mode(chat_id: int, mode: int) -> None:
     ensure_group(chat_id)
     with db() as c:
         c.execute(
-            "UPDATE group_settings SET bot_status_mode=?,auto_kick_bots=?,updated_at=CURRENT_TIMESTAMP WHERE chat_id=?",
-            (mode, int(mode == 2), chat_id),
+            "UPDATE group_settings SET bot_status_mode=?,auto_kick_bots=?,bot_status_limited_enabled=?,bot_status_blocked_enabled=?,updated_at=CURRENT_TIMESTAMP WHERE chat_id=?",
+            (mode, int(mode == 2), int(mode == 1), int(mode == 2), chat_id),
         )
         c.commit()
 
@@ -1233,7 +1251,10 @@ def set_forward_status_mode(chat_id: int, mode: int) -> None:
         return
     ensure_group(chat_id)
     with db() as c:
-        c.execute("UPDATE group_settings SET forward_status_mode=?,updated_at=CURRENT_TIMESTAMP WHERE chat_id=?", (mode, chat_id))
+        c.execute(
+            "UPDATE group_settings SET forward_status_mode=?,forward_channel_enabled=?,forward_user_enabled=?,forward_all_enabled=?,updated_at=CURRENT_TIMESTAMP WHERE chat_id=?",
+            (mode, int(mode == 1), int(mode == 2), int(mode == 3), chat_id),
+        )
         c.commit()
 
 
@@ -1463,7 +1484,7 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
             "advanced_settings_last": "وضعیت ربات‌ها و نوع فورواردهای قابل حذف را انتخاب کن.",
         }
         text = panel_header(titles[section], update, hints[section])
-        markup = advanced_settings_page2_keyboard(int(s.get("bot_status_mode", 2) or 2), int(s.get("forward_status_mode", 3) or 3)) if section == "advanced_settings_last" else settings_submenu_keyboard(section)
+        markup = advanced_settings_page2_keyboard(s) if section == "advanced_settings_last" else settings_submenu_keyboard(section)
     elif section == "force_join_settings":
         text = panel_header("تنظیم محتوا پیشرفته", update, "وضعیت هر نوع عضویت اجباری را جداگانه روشن یا خاموش کن.")
         markup = force_join_keyboard(gid)
@@ -1768,41 +1789,33 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         fake = Update(update.update_id, callback_query=q)
         await show_panel(fake, context, section)
         return
-    if data.startswith("botstatus:set:"):
+    if data.startswith("botstatus:toggle:") or data.startswith("forwardstatus:toggle:"):
         if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
             await q.answer("این تنظیم فقط داخل گروه قابل تغییر است.", show_alert=True)
             return
         member = await context.bot.get_chat_member(chat.id, q.from_user.id)
         if member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator") and not is_owner(q.from_user.id):
             return
-        try:
-            mode = int(data.rsplit(":", 1)[1])
-        except ValueError:
-            await q.answer("حالت نامعتبر است.", show_alert=True)
+        parts = data.split(":")
+        field_map = {
+            ("botstatus", "limited"): "bot_status_limited_enabled",
+            ("botstatus", "blocked"): "bot_status_blocked_enabled",
+            ("forwardstatus", "channel"): "forward_channel_enabled",
+            ("forwardstatus", "user"): "forward_user_enabled",
+            ("forwardstatus", "all"): "forward_all_enabled",
+        }
+        field = field_map.get((parts[0], parts[2])) if len(parts) == 3 else None
+        if not field:
+            await q.answer("گزینه نامعتبر است.", show_alert=True)
             return
-        if mode not in (1, 2):
-            await q.answer("حالت نامعتبر است.", show_alert=True)
-            return
-        set_bot_status_mode(chat.id, mode)
-        fake = Update(update.update_id, callback_query=q)
-        await show_panel(fake, context, "advanced_settings_last")
-        return
-    if data.startswith("forwardstatus:set:"):
-        if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
-            await q.answer("این تنظیم فقط داخل گروه قابل تغییر است.", show_alert=True)
-            return
-        member = await context.bot.get_chat_member(chat.id, q.from_user.id)
-        if member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator") and not is_owner(q.from_user.id):
-            return
-        try:
-            mode = int(data.rsplit(":", 1)[1])
-        except ValueError:
-            await q.answer("حالت نامعتبر است.", show_alert=True)
-            return
-        if mode not in (1, 2, 3):
-            await q.answer("حالت نامعتبر است.", show_alert=True)
-            return
-        set_forward_status_mode(chat.id, mode)
+        current = settings(chat.id).get(field, 0)
+        ensure_group(chat.id)
+        with db() as c:
+            c.execute(
+                f"UPDATE group_settings SET {field}=?,updated_at=CURRENT_TIMESTAMP WHERE chat_id=?",
+                (0 if int(current or 0) else 1, chat.id),
+            )
+            c.commit()
         fake = Update(update.update_id, callback_query=q)
         await show_panel(fake, context, "advanced_settings_last")
         return
@@ -2745,14 +2758,13 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
     if "username" in matched_locks:
         matched_locks = ["username"] + [key for key in matched_locks if key != "username"]
     forward_origin = getattr(msg, "forward_origin", None)
-    forward_mode = int(s.get("forward_status_mode", 3) or 3)
     origin_type = getattr(forward_origin, "type", "") if forward_origin is not None else ""
     origin_type = getattr(origin_type, "value", origin_type)
     origin_type = str(origin_type).lower().rsplit(".", 1)[-1]
     forward_matches = bool(forward_origin) and (
-        forward_mode == 3
-        or (forward_mode == 1 and origin_type == "channel")
-        or (forward_mode == 2 and origin_type in ("user", "hidden_user"))
+        bool(s.get("forward_all_enabled", 0))
+        or (bool(s.get("forward_channel_enabled", 0)) and origin_type == "channel")
+        or (bool(s.get("forward_user_enabled", 0)) and origin_type in ("user", "hidden_user"))
     )
     if forward_matches:
         reason, action = "forward_status", 1
@@ -2886,12 +2898,13 @@ async def welcome_new_members(update: Update, context: ContextTypes.DEFAULT_TYPE
         s = settings(chat.id)
         if member.is_bot:
             # Telegram's is_bot flag is authoritative; never affect group admins.
-            mode = int(s.get("bot_status_mode", 2) or 2)
-            if mode in (1, 2) and not is_owner(member.id):
+            limited_enabled = bool(s.get("bot_status_limited_enabled", 0))
+            blocked_enabled = bool(s.get("bot_status_blocked_enabled", 0))
+            if (limited_enabled or blocked_enabled) and not is_owner(member.id):
                 try:
                     joined_member = await context.bot.get_chat_member(chat.id, member.id)
                     if joined_member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator"):
-                        if mode == 1:
+                        if limited_enabled and not blocked_enabled:
                             await context.bot.restrict_chat_member(
                                 chat.id, member.id,
                                 permissions=ChatPermissions(
@@ -2909,7 +2922,7 @@ async def welcome_new_members(update: Update, context: ContextTypes.DEFAULT_TYPE
                             await context.bot.unban_chat_member(chat.id, member.id, only_if_banned=True)
                             LOG.info("Removed Telegram bot %s from group %s", member.id, chat.id)
                 except TelegramError as exc:
-                    LOG.warning("Could not apply bot status mode=%s to bot %s in group %s: %s", mode, member.id, chat.id, exc)
+                    LOG.warning("Could not apply bot status settings (limited=%s, blocked=%s) to bot %s in group %s: %s", limited_enabled, blocked_enabled, member.id, chat.id, exc)
             continue
         if not s.get("welcome",1):
             continue
