@@ -3396,6 +3396,7 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
     try:
         if action == 2:
             await context.bot.ban_chat_member(chat.id, user.id)
+            record_moderation(chat.id, user, "ban")
             await context.bot.send_message(
                 chat.id, lock_action_notice(user, reason, action), parse_mode="HTML"
             )
