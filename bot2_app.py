@@ -176,7 +176,7 @@ def message_lock_matches(msg, text: str) -> list[str]:
     matches = []
     if msg.forward_origin is not None:
         matches.append("forward")
-    entities = (msg.entities or []) + (msg.caption_entities or [])
+    entities = list(msg.entities or []) + list(msg.caption_entities or [])
     if re.search(r"(?:https?://|t\.me/|www\.)", text, re.I) or any(
         entity.type in (MessageEntity.URL, MessageEntity.TEXT_LINK) for entity in entities
     ):
