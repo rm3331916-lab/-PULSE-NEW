@@ -111,7 +111,7 @@ LOCK_PAGES = (
     (("link", "لینک"), ("forward", "فوروارد"), ("username", "یوزرنیم"), ("hashtag", "هشتگ")),
     (("persian", "فارسی"), ("english", "انگلیسی"), ("profanity", "فحش"), ("location", "موقعیت"), ("emoji", "ایموجی")),
     (("text", "متن"), ("wallet", "کیف"), ("contact", "مخاطب"), ("photo", "عکس")),
-    (("video", "فیلم"), ("voice", "صدا"), ("music", "موزیک"), ("game", "بازی")),
+    (("video", "فیلم"), ("gif", "گیف"), ("voice", "صدا"), ("music", "موزیک"), ("game", "بازی")),
     (("sticker", "استیکر"), ("file", "فایل"), ("inline", "اینلاین"), ("selfie", "سلفی")),
 )
 LOCK_ACTIONS = {
@@ -247,6 +247,12 @@ def message_lock_matches(msg, text: str) -> list[str]:
         matches.append("photo")
     if getattr(msg, "video", None):
         matches.append("video")
+    # Telegram represents GIF-style animations as Message.animation; some clients
+    # may upload an actual GIF file as a document with image/gif MIME type.
+    animation = getattr(msg, "animation", None)
+    document = getattr(msg, "document", None)
+    if animation is not None or (document is not None and (getattr(document, "mime_type", "") or "").lower() == "image/gif"):
+        matches.append("gif")
     if getattr(msg, "voice", None):
         matches.append("voice")
     if getattr(msg, "audio", None):
