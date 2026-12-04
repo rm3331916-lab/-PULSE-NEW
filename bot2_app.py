@@ -36,7 +36,7 @@ from telegram.ext import (
 
 OWNER_ID = int(os.getenv("BOT2_OWNER_ID") or os.getenv("OWNER_ID") or "7361198009")
 CHANNEL_ID = int(os.getenv("PULSE_CHANNEL_ID", "-1003471377338"))
-CHANNEL_JOIN_URL = os.getenv("PULSE_CHANNEL_URL", "https://t.me/+p5ks00gxMmEO")
+CHANNEL_JOIN_URL = os.getenv("PULSE_CHANNEL_URL", "https://t.me/p5ks00gxMmEO")
 DB_PATH = Path(os.getenv("BOT2_DB_PATH", "data/pulse_bot2.sqlite3"))
 LOG = logging.getLogger("PULSE_BOT_2")
 FLOOD_WINDOW = 8.0
@@ -399,11 +399,14 @@ async def is_group_installed(chat_id: int) -> bool:
         return False
 
 async def is_channel_member(user_id: int, bot) -> bool:
+    # The bot owner is exempt from the public channel-membership gate.
+    if is_owner(user_id):
+        return True
     try:
         member = await bot.get_chat_member(CHANNEL_ID, user_id)
         return member.status not in (ChatMemberStatus.LEFT, ChatMemberStatus.BANNED)
     except TelegramError as exc:
-        LOG.warning("Could not verify channel membership for %s: %s", user_id, exc)
+        LOG.warning("Could not verify channel membership for %s in %s: %s", user_id, CHANNEL_ID, exc)
         return False
 
 async def channel_join_prompt(message) -> None:
@@ -566,19 +569,28 @@ async def install_command(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         return
     if not user or not is_owner(user.id):
         return
+
+    # Installation is an owner-only action. Do not apply the channel join gate
+    # to the owner; only confirm that the bot can administer this group.
     try:
         bot_member = await context.bot.get_chat_member(chat.id, context.bot.id)
-        channel_bot_member = await context.bot.get_chat_member(CHANNEL_ID, context.bot.id)
-        if bot_member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator"):
-            await message.reply_text("برای نصب، ابتدا ربات را در گروه مدیر کن.")
-            return
-        if channel_bot_member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator"):
-            await message.reply_text("ربات باید در کانال رسمی PULSE ادمین باشد تا عضویت کاربران را بررسی کند.")
-            return
     except TelegramError as exc:
-        LOG.warning("Install preflight failed in chat %s: %s", chat.id, exc)
-        await message.reply_text("بررسی دسترسی نصب انجام نشد. ادمین‌بودن ربات در گروه و کانال را بررسی کن.")
+        LOG.warning("Could not verify bot admin status in group %s: %s", chat.id, exc)
+        await message.reply_text("دسترسی ربات در این گروه بررسی نشد؛ ربات را به گروه اضافه کن و مدیرش کن.")
         return
+    if bot_member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator"):
+        await message.reply_text("برای نصب، ابتدا ربات را در همین گروه مدیر کن.")
+        return
+
+    # Channel admin status is required for reliable membership checks of users.
+    # It must not prevent the owner from opening the installation flow.
+    try:
+        channel_bot_member = await context.bot.get_chat_member(CHANNEL_ID, context.bot.id)
+        if channel_bot_member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator"):
+            LOG.warning("Bot is not an administrator in required channel %s", CHANNEL_ID)
+    except TelegramError as exc:
+        LOG.warning("Could not verify bot admin status in channel %s: %s", CHANNEL_ID, exc)
+
     ensure_group(chat.id, chat.title or "")
     rows = [
         [InlineKeyboardButton(fancy_button_label("اشتراک سه‌ماهه"), callback_data="install:plan:3")],
