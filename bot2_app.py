@@ -20,7 +20,6 @@ from pulse.user_intelligence import (
     register_user_intelligence, member_report, suspicious_member_check,
     member_statistics, active_members, member_topics,
 )
-from pulse.games.truth_dare import truthdare_command
 
 from telegram import (
     Update, InlineKeyboardButton, InlineKeyboardMarkup, BotCommand, MessageEntity,
@@ -68,7 +67,6 @@ PERSIAN_COMMAND_ALIASES = {
     "شناسایی عضو": "member_report", "پرونده عضو": "member_report", "گزارش عضو": "member_report",
     "بررسی عضو": "suspicious_member_check", "آمار اعضا": "member_statistics",
     "اعضای فعال": "active_members", "تحلیل پیام": "member_topics",
-    "حقیقت و جرأت": "truthdare",
 }
 
 def fancy_button_label(text: str) -> str:
@@ -455,7 +453,6 @@ MAIN_PANEL_ITEMS = [
     ("تنظیمات", "panel:settings"),
     ("راهنما", "panel:help"),
     ("پشتیبانی", "panel:support"),
-    ("سخنگو و فان", "panel:speaker_fun"),
     ("تایید و بستن", "panel:close"),
 ]
 LIST_PAGE_1 = [
@@ -548,7 +545,7 @@ HELP_PAGES = [
     ("شروع و راه‌اندازی", "ربات را به گروه اضافه کن و از بخش مدیران تلگرام، آن را مدیر کن. برای حذف پیام‌ها و محدودکردن اعضا، مجوزهای مربوط را فعال کن.\n\nبعد از نصب، در گروه «پنل» را بفرست و بخش موردنظرت را با دکمه‌ها باز کن. همه دستورهای قابل استفاده برای اعضا به‌صورت عبارت فارسی هستند."),
     ("مدیریت اعضا و شناسایی", "برای اخطار، سکوت، رفع سکوت، مسدودسازی یا اخراج، روی پیام همان عضو پاسخ بده و عبارت فارسی مربوط را بفرست.\n\nنمونه‌ها:\n• اخطار — ثبت اخطار\n• سکوت ۱۰ — محدودیت ۱۰ دقیقه‌ای\n• رفع سکوت — برداشتن محدودیت\n• بن — مسدودسازی\n• اخراج — اخراج عضو\n• رفع مسدودی ۱۲۳۴۵۶ — رفع مسدودی با شناسه\n\nبرای پرونده و بررسی عضو، روی پیام او پاسخ بده و «پرونده عضو» یا «بررسی عضو» را بفرست. همچنین «آمار اعضا» و «اعضای فعال» گزارش گروه را نمایش می‌دهند."),
     ("خوشامدگویی و فیلتر", "برای تنظیم خوشامدگویی، عبارت «خوشامدگویی» را همراه گزینه موردنظر بفرست.\n\nساخت پاسخ خودکار:\nفیلتر کلمه | پاسخ\nمثال: فیلتر سلام | سلام، خوش اومدی!\nبرای دیدن فیلترها «فیلترها» و برای حذف «حذف فیلتر کلمه» را بفرست."),
-    ("امنیت، تحلیل، بازی و صدا", "در پنل امنیت، دکمه‌های ضداسپم، ضدسیل، قفل لینک و قفل فوروارد را روشن یا خاموش کن؛ وضعیت روی خود دکمه دیده می‌شود.\n\nبرای تحلیل موضوعات پیام، روی پیام عضو پاسخ بده و «تحلیل پیام» را بفرست. این قابلیت فقط الگوهای قابل مشاهده را بررسی می‌کند و شخصیت یا هویت واقعی افراد را تشخیص نمی‌دهد.\n\nبرای بازی «حقیقت و جرأت» را بفرست و مراحل را در همان پیام دنبال کن.\n\nبرای صدای PULSE ACCOUNT، ویس‌چت را فعال و حساب صوتی را عضو گروه کن؛ سپس «آزمایش صدا» را بفرست. برای توقف «توقف صدا» را اجرا کن.")
+    ("امنیت و تحلیل", "در پنل امنیت، دکمه‌های ضداسپم، ضدسیل، قفل لینک و قفل فوروارد را روشن یا خاموش کن؛ وضعیت روی خود دکمه دیده می‌شود.\n\nبرای تحلیل موضوعات پیام، روی پیام عضو پاسخ بده و «تحلیل پیام» را بفرست. این قابلیت فقط الگوهای قابل مشاهده را بررسی می‌کند و شخصیت یا هویت واقعی افراد را تشخیص نمی‌دهد.")
 ]
 def help_keyboard(page: int) -> InlineKeyboardMarkup:
     row = []
@@ -1033,9 +1030,6 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
         markup = help_keyboard(0)
     elif section == "digianti":
         text = panel_header("DIGIANTI", update, "این بخش در نسخه فعلی هنوز قابلیت عملیاتی تعریف‌شده‌ای ندارد.")
-        markup = panel_footer([])
-    elif section == "speaker_fun":
-        text = panel_header("سرگرمی", update, "بازی‌ها و امکانات سرگرمی ربات از این بخش در دسترس هستند.")
         markup = panel_footer([])
     elif section == "owner":
         if not owner:
@@ -1887,7 +1881,6 @@ async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE)
         "member_report": member_report, "suspicious_member_check": suspicious_member_check,
         "member_statistics": member_statistics, "active_members": active_members,
         "member_topics": member_topics,
-        "truthdare": truthdare_command,
     }
     callback = callbacks.get(command_name)
     if callback:
