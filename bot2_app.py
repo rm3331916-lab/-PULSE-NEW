@@ -1230,8 +1230,8 @@ async def register_warning(chat_id: int, user, bot) -> tuple[int, bool]:
     with db() as c:
         c.execute(
             "INSERT INTO warnings(chat_id,user_id,count) VALUES(?,?,1) "
-            "ON CONFLICT(chat_id,user_id) DO UPDATE SET count=count+1",
-            (chat_id, user.id),
+            "ON CONFLICT(chat_id,user_id) DO UPDATE SET count=MIN(count+1, ?)",
+            (chat_id, user.id, WARNING_LIMIT),
         )
         row = c.execute(
             "SELECT count FROM warnings WHERE chat_id=? AND user_id=?",
