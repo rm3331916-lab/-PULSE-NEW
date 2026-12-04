@@ -323,7 +323,7 @@ def init_db() -> None:
             pass
         for field, default in (("ai_moderation", 1), ("auto_kick_bots", 1)):
             try:
-                c.execute(f"ALTER TABLE group_settings ADD COLUMN {field} INTEGER NOT NULL DEFAULT {1 if field in ('lock_link_action', 'lock_username_action') else 0}")
+                c.execute(f"ALTER TABLE group_settings ADD COLUMN {field} INTEGER NOT NULL DEFAULT {1 if field == 'lock_link_action' or field == 'lock_username_action' else 0}")
             except sqlite3.OperationalError:
                 pass
         for field in LOCK_ACTION_FIELDS.values():
