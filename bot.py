@@ -19,6 +19,7 @@ logging.basicConfig(
     format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
 )
 logger = logging.getLogger("PULSE")
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 async def start_voice_account(application: Application) -> None:
