@@ -20,6 +20,8 @@ from pulse.user_intelligence import (
     register_user_intelligence, member_report, suspicious_member_check,
     member_statistics, active_members, member_topics,
 )
+from pulse.games.truth_dare import truthdare_command
+from pulse.voice.handlers import voice_test_command, voice_stop_command
 
 from telegram import (
     Update, InlineKeyboardButton, InlineKeyboardMarkup, BotCommand, MessageEntity,
@@ -66,6 +68,7 @@ PERSIAN_COMMAND_ALIASES = {
     "شناسایی عضو": "member_report", "پرونده عضو": "member_report",
     "بررسی عضو": "suspicious_member_check", "آمار اعضا": "member_statistics",
     "اعضای فعال": "active_members", "تحلیل پیام": "member_topics",
+    "حقیقت و جرأت": "truthdare", "آزمایش صدا": "voicetest", "توقف صدا": "voicestop",
 }
 
 def fancy_button_label(text: str) -> str:
@@ -1820,41 +1823,14 @@ async def welcome_new_members(update: Update, context: ContextTypes.DEFAULT_TYPE
             pass
 
 async def post_init(app: Application) -> None:
-    """Publish the unified command list for the single PULSE bot."""
-    commands = [
-        BotCommand("start", "شروع و معرفی PULSE"),
-        BotCommand("help", "راهنمای دستورها"),
-        BotCommand("panel", "پنل مدیریت گروه"),
-        BotCommand("install", "نصب گروه توسط سازنده"),
-        BotCommand("nickname", "تنظیم لقب پاسخ آزمایشی ربات"),
-        BotCommand("settings", "تنظیمات گروه"),
-        BotCommand("security", "امنیت و ضداسپم"),
-        BotCommand("lock", "قفل لینک، فوروارد یا سیل"),
-        BotCommand("admins", "فهرست مدیران"),
-        BotCommand("permissions", "راهنمای دسترسی‌ها"),
-        BotCommand("warn", "ثبت اخطار با ریپلای، شناسه یا نام کاربری"),
-        BotCommand("clearwarn", "پاک‌کردن اخطارهای عضو"),
-        BotCommand("mute", "محدودکردن عضو با ریپلای"),
-        BotCommand("unmute", "رفع محدودیت با ریپلای"),
-        BotCommand("ban", "مسدودسازی با ریپلای"),
-        BotCommand("unban", "رفع مسدودی با شناسه"),
-        BotCommand("kick", "اخراج عضو با ریپلای"),
-        BotCommand("welcome", "تنظیم خوشامدگویی"),
-        BotCommand("filter", "افزودن فیلتر کلمه"),
-        BotCommand("filters", "فهرست فیلترها"),
-        BotCommand("unfilter", "حذف فیلتر کلمه"),
-        BotCommand("report", "گزارش گروه"),
-        BotCommand("subscription", "وضعیت اشتراک"),
-        BotCommand("support", "ارتباط با پشتیبانی"),
-        BotCommand("ping", "بررسی اتصال"),
-        BotCommand("id", "نمایش شناسه‌ها"),
-        BotCommand("groupid", "شناسه گروه"),
-        BotCommand("truthdare", "بازی حقیقت و جرأت"),
-        BotCommand("voicetest", "آزمایش صدای PULSE ACCOUNT"),
-        BotCommand("voicestop", "توقف پخش صدا"),
-    ]
-    await app.bot.set_my_commands(commands, scope=BotCommandScopeDefault())
-    await app.bot.set_my_commands(commands, scope=BotCommandScopeAllGroupChats())
+    """Hide Latin-only slash commands; Persian plain-text aliases are the user interface.
+
+    Telegram's Bot API restricts slash-command names to Latin lowercase letters,
+    digits and underscores, so Persian commands are implemented as ordinary
+    Persian text messages instead of invalid slash commands.
+    """
+    await app.bot.set_my_commands([], scope=BotCommandScopeDefault())
+    await app.bot.set_my_commands([], scope=BotCommandScopeAllGroupChats())
 
 
 async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1878,6 +1854,8 @@ async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE)
         "member_report": member_report, "suspicious_member_check": suspicious_member_check,
         "member_statistics": member_statistics, "active_members": active_members,
         "member_topics": member_topics,
+        "truthdare": truthdare_command, "voicetest": voice_test_command,
+        "voicestop": voice_stop_command,
     }
     callback = callbacks.get(command_name)
     if callback:
