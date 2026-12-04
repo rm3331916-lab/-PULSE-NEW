@@ -1598,7 +1598,10 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             return
         try:
             member = await context.bot.get_chat_member(chat.id, q.from_user.id)
-            is_admin = member.status in (ChatMemberStatus.ADMINISTRATOR, "creator") or is_owner(q.from_user.id)
+            is_admin = (
+                member.status in (ChatMemberStatus.ADMINISTRATOR, "creator")
+                or is_owner(q.from_user.id)
+            )
         except TelegramError:
             is_admin = False
         if not is_admin:
