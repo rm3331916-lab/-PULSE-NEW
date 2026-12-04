@@ -280,7 +280,7 @@ def _button_rows(items, width=2):
 
 def main_keyboard(owner: bool = False) -> InlineKeyboardMarkup:
     # The owner console remains available only through the owner command.
-    return panel_footer(_button_rows(MAIN_PANEL_ITEMS, 1), back=None)
+    return InlineKeyboardMarkup(_button_rows(MAIN_PANEL_ITEMS, 1))
 
 def list_page_keyboard(page: int) -> InlineKeyboardMarkup:
     page = 2 if page == 2 else 1
@@ -292,7 +292,7 @@ def list_page_keyboard(page: int) -> InlineKeyboardMarkup:
     else:
         rows.append([InlineKeyboardButton(fancy_button_label("صفحه قبل"), callback_data="panel:lists_1"),
                      InlineKeyboardButton(fancy_button_label("تایید و برگشت"), callback_data="panel:home")])
-    return panel_footer(rows, back="panel:home")
+    return InlineKeyboardMarkup(rows)
 
 def settings_keyboard() -> InlineKeyboardMarkup:
     return panel_footer([
