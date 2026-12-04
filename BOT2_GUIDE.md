@@ -33,7 +33,6 @@ For durable settings and subscription records across replacement of the service 
 - \`/welcome on|off\`
 - \`/filter keyword | response\`, \`/filters\`, \`/unfilter\`
 - \`/report\`, \`/subscription\`, \`/support\`
-- \`/truthdare\`
 
 Persian plain-text aliases include \`پنل\`, \`راهنما\`, \`تنظیمات\`, \`امنیت\`, \`مدیران\`, \`اخطار\`, \`سکوت\`, \`رفع سکوت\`, \`مسدودسازی\`, \`رفع مسدودی\`, \`اخراج\`, \`خوشامدگویی\`, \`فیلتر\`, \`فیلترها\`, \`حذف فیلتر\`, \`قفل\`, \`گزارش\`, \`اشتراک\`, \`پشتیبانی\`, and \`شناسه\`.
 
