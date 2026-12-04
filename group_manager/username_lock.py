@@ -35,7 +35,7 @@ async def _is_admin(update: Update, context: ContextTypes.DEFAULT_TYPE, user_id:
         return False
     try:
         member = await context.bot.get_chat_member(chat.id, user_id)
-        return member.status in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER)
+        return member.status in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.CREATOR)
     except TelegramError:
         log.exception("Could not check admin status in chat %s", chat.id)
         return None
