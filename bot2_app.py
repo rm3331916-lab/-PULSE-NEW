@@ -30,7 +30,7 @@ from telegram.constants import ChatMemberStatus, ChatType
 from telegram.error import BadRequest, Forbidden, TelegramError
 from telegram.ext import (
     Application, ApplicationHandlerStop, CallbackQueryHandler, CommandHandler, ContextTypes,
-    MessageHandler, filters,
+    MessageHandler, ChatMemberHandler, filters,
 )
 
 OWNER_ID = int(os.getenv("BOT2_OWNER_ID") or os.getenv("OWNER_ID") or "7361198009")
@@ -55,7 +55,7 @@ WEEKDAY_FA = ["دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشن
 # Plain Persian text aliases are supported in groups alongside the existing /commands.
 PERSIAN_COMMAND_ALIASES = {
     "شروع": "start", "راهنما": "help", "پنل": "panel", "نصب": "install", "لقب ربات": "nickname",
-    "تنظیمات": "settings", "امنیت": "security", "مدیران": "admins",
+    "تنظیمات": "settings", "امنیت": "security", "مدیران": "admins", "ضد خیانت": "anti_betrayal",
     "مالک": "owner", "پشتیبانی": "support",
     "پاکسازی لیست سکوت": "clear_mutes", "لیست سکوت": "list_mutes",
     "پاکسازی لیست بن": "clear_bans", "لیست بن": "list_bans",
@@ -542,8 +542,18 @@ def init_db() -> None:
             ai_moderation INTEGER NOT NULL DEFAULT 1,
             auto_kick_bots INTEGER NOT NULL DEFAULT 1,
             bot_nickname TEXT NOT NULL DEFAULT '',
+            anti_betrayal_enabled INTEGER NOT NULL DEFAULT 0,
+            anti_betrayal_mode TEXT NOT NULL DEFAULT 'smart',
+            anti_betrayal_minutes INTEGER NOT NULL DEFAULT 2,
+            anti_betrayal_sensitivity INTEGER NOT NULL DEFAULT 8,
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
+        CREATE TABLE IF NOT EXISTS anti_betrayal_events(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            chat_id INTEGER NOT NULL, admin_id INTEGER NOT NULL, target_id INTEGER NOT NULL,
+            action TEXT NOT NULL, occurred_at REAL NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_anti_betrayal_window ON anti_betrayal_events(chat_id,admin_id,occurred_at);
         CREATE TABLE IF NOT EXISTS warnings(
             chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
             count INTEGER NOT NULL DEFAULT 0,
@@ -637,6 +647,15 @@ def init_db() -> None:
             c.execute("ALTER TABLE group_settings ADD COLUMN bot_nickname TEXT NOT NULL DEFAULT ''")
         except sqlite3.OperationalError:
             pass
+        for field, default in (("anti_betrayal_enabled", 0), ("anti_betrayal_mode", "smart"), ("anti_betrayal_minutes", 2), ("anti_betrayal_sensitivity", 8)):
+            try:
+                sql_type = "TEXT" if isinstance(default, str) else "INTEGER"
+                if isinstance(default, str):
+                    c.execute(f"ALTER TABLE group_settings ADD COLUMN {field} {sql_type} NOT NULL DEFAULT '{default}'")
+                else:
+                    c.execute(f"ALTER TABLE group_settings ADD COLUMN {field} {sql_type} NOT NULL DEFAULT {default}")
+            except sqlite3.OperationalError:
+                pass
         for field, default in (("warning_limit", 3), ("warning_action", "kick"), ("warning_mute_minutes", 60)):
             try:
                 sql_type = "TEXT" if isinstance(default, str) else "INTEGER"
@@ -891,6 +910,28 @@ SETTINGS_ITEMS = [
     ("تنظیمات پیشرفته", "panel:advanced_settings"),
     ("تایید و برگشت", "panel:home"),
 ]
+def anti_betrayal_keyboard(s: dict) -> InlineKeyboardMarkup:
+    enabled = int(s.get("anti_betrayal_enabled", 0) or 0)
+    mode = str(s.get("anti_betrayal_mode", "smart") or "smart")
+    minutes = max(1, min(60, int(s.get("anti_betrayal_minutes", 2) or 2)))
+    sensitivity = max(1, min(50, int(s.get("anti_betrayal_sensitivity", 8) or 8)))
+    mode_label = "هوشمند" if mode == "smart" else "مطلق"
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton(fancy_button_label(f"{toggle(enabled)} حالت ضد خیانت"), callback_data="anti_betrayal:toggle")],
+        [InlineKeyboardButton(fancy_button_label(f"وضعیت ضد خیانت: {mode_label}"), callback_data="anti_betrayal:mode")],
+        [InlineKeyboardButton(fancy_button_label(f"زمان ضد خیانت: {persian_digits(minutes)} دقیقه"), callback_data="anti_betrayal:minutes:0")],
+        [InlineKeyboardButton(fancy_button_label("≪≪"), callback_data="anti_betrayal:minutes:-5"),
+         InlineKeyboardButton(fancy_button_label("≪"), callback_data="anti_betrayal:minutes:-1"),
+         InlineKeyboardButton(fancy_button_label("≫"), callback_data="anti_betrayal:minutes:1"),
+         InlineKeyboardButton(fancy_button_label("≫≫"), callback_data="anti_betrayal:minutes:5")],
+        [InlineKeyboardButton(fancy_button_label(f"حساسیت ضد خیانت: {persian_digits(sensitivity)}"), callback_data="anti_betrayal:sensitivity:0")],
+        [InlineKeyboardButton(fancy_button_label("≪≪"), callback_data="anti_betrayal:sensitivity:-5"),
+         InlineKeyboardButton(fancy_button_label("≪"), callback_data="anti_betrayal:sensitivity:-1"),
+         InlineKeyboardButton(fancy_button_label("≫"), callback_data="anti_betrayal:sensitivity:1"),
+         InlineKeyboardButton(fancy_button_label("≫≫"), callback_data="anti_betrayal:sensitivity:5")],
+        [InlineKeyboardButton(fancy_button_label("◀ برگشت"), callback_data="panel:home")],
+    ])
+
 def settings_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [InlineKeyboardButton(fancy_button_label(label), callback_data=callback)]
@@ -1390,6 +1431,110 @@ async def forward_status_user_command(update: Update, context: ContextTypes.DEFA
 async def forward_status_all_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await forward_status_command(update, context, 3)
 
+async def anti_betrayal_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    chat = update.effective_chat
+    user = update.effective_user
+    if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP) or not user:
+        return
+    try:
+        member = await context.bot.get_chat_member(chat.id, user.id)
+    except TelegramError:
+        return
+    if member.status != "creator" and not is_owner(user.id):
+        await update.effective_message.reply_text("فقط مالک گروه یا سودو می‌تواند پنل ضد خیانت را باز کند.")
+        return
+    await show_panel(update, context, "anti_betrayal")
+
+
+async def anti_betrayal_notice(bot, chat_id: int) -> None:
+    owner_mention = "مالک محترم"
+    try:
+        admins = await bot.get_chat_administrators(chat_id)
+        creator = next((m.user for m in admins if getattr(m, "status", None) == "creator"), None)
+        if creator:
+            name = html.escape(creator.full_name or "مالک")
+            owner_mention = f'<a href="tg://user?id={creator.id}">{name}</a>'
+    except TelegramError:
+        pass
+    await bot.send_message(chat_id, f"{owner_mention}، کاربر خیانتکار درآمد.", parse_mode="HTML")
+
+
+async def anti_betrayal_reminder(bot, chat_id: int) -> None:
+    await asyncio.sleep(300)
+    try:
+        await anti_betrayal_notice(bot, chat_id)
+    except TelegramError as exc:
+        LOG.warning("Could not send anti-betrayal reminder in %s: %s", chat_id, exc)
+
+
+async def anti_betrayal_member_update(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    event = getattr(update, "chat_member", None)
+    if not event:
+        return
+    chat = event.chat
+    if chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP) or not await is_group_installed(chat.id):
+        return
+    config = settings(chat.id)
+    if not int(config.get("anti_betrayal_enabled", 0) or 0):
+        return
+    actor = event.from_user
+    target = event.new_chat_member.user
+    if not actor or actor.id == target.id or is_owner(actor.id):
+        return
+    try:
+        actor_member = await context.bot.get_chat_member(chat.id, actor.id)
+    except TelegramError:
+        return
+    if actor_member.status != ChatMemberStatus.ADMINISTRATOR:
+        return
+    old_status = str(getattr(event.old_chat_member, "status", "")).lower()
+    new_status = str(getattr(event.new_chat_member, "status", "")).lower()
+    action = None
+    if new_status in ("kicked", "banned"):
+        action = "ban"
+    elif new_status == "restricted" and not getattr(event.new_chat_member, "can_send_messages", True):
+        action = "mute"
+    if not action:
+        return
+    if config.get("anti_betrayal_mode", "smart") == "smart":
+        if old_status in ("kicked", "banned", "restricted"):
+            return
+        with db() as c:
+            tabchi = c.execute("SELECT 1 FROM tabchi_signals WHERE chat_id=? AND user_id=?", (chat.id, target.id)).fetchone()
+        if tabchi:
+            return
+    now = time.time()
+    window = max(1, min(60, int(config.get("anti_betrayal_minutes", 2) or 2))) * 60
+    threshold = max(1, min(50, int(config.get("anti_betrayal_sensitivity", 8) or 8)))
+    with db() as c:
+        c.execute("DELETE FROM anti_betrayal_events WHERE chat_id=? AND occurred_at<?", (chat.id, now - window))
+        c.execute("INSERT INTO anti_betrayal_events(chat_id,admin_id,target_id,action,occurred_at) VALUES(?,?,?,?,?)",
+                  (chat.id, actor.id, target.id, action, now))
+        count = c.execute("SELECT COUNT(*) FROM anti_betrayal_events WHERE chat_id=? AND admin_id=? AND occurred_at>=?",
+                          (chat.id, actor.id, now - window)).fetchone()[0]
+        c.commit()
+    if count < threshold:
+        return
+    try:
+        await context.bot.promote_chat_member(
+            chat.id, actor.id, can_manage_chat=False, can_delete_messages=False,
+            can_manage_video_chats=False, can_restrict_members=False,
+            can_promote_members=False, can_change_info=False, can_invite_users=False,
+            can_pin_messages=False, can_post_messages=False, can_edit_messages=False,
+        )
+    except TelegramError as exc:
+        LOG.warning("Anti-betrayal could not demote admin %s in %s: %s", actor.id, chat.id, exc)
+        return
+    with db() as c:
+        c.execute("DELETE FROM anti_betrayal_events WHERE chat_id=? AND admin_id=?", (chat.id, actor.id))
+        c.commit()
+    try:
+        await anti_betrayal_notice(context.bot, chat.id)
+        context.application.create_task(anti_betrayal_reminder(context.bot, chat.id))
+    except TelegramError as exc:
+        LOG.warning("Anti-betrayal notice failed in %s: %s", chat.id, exc)
+
+
 async def security_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if await require_admin(update, context): await show_panel(update, context, "security")
 async def admins_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1584,6 +1729,9 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
     elif section == "settings":
         text = panel_header("تنظیمات PULSE", update, "یکی از بخش‌های تنظیمات را انتخاب کن.")
         markup = settings_keyboard()
+    elif section == "anti_betrayal":
+        text = panel_header("ضد خیانت", update, "تنظیمات مورد نظر خود را اعمال کنید.")
+        markup = anti_betrayal_keyboard(s)
     elif section == "locks" or re.fullmatch(r"locks_[2-5]", section):
         page = 1 if section == "locks" else int(section.rsplit("_", 1)[1])
         text = panel_header(f"قفل ها | صفحه {page} از ۵", update, "برای انتخاب عملکرد هر قفل، دکمه آن را بزن.")
@@ -1723,7 +1871,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         await q.edit_message_text(help_page_text(page, q.from_user), reply_markup=help_keyboard(page), parse_mode="HTML", disable_web_page_preview=True)
         return
     chat = q.message.chat if q.message else None
-    if data.startswith(("panel:", "toggle:", "stats:", "do:", "list:", "lock:", "forcejoin:", "botstatus:", "forwardstatus:")) and chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
+    if data.startswith(("panel:", "toggle:", "stats:", "do:", "list:", "lock:", "forcejoin:", "botstatus:", "forwardstatus:", "anti_betrayal:")) and chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
         if not await is_group_installed(chat.id):
             await q.answer("ابتدا سازنده باید دستور نصب را اجرا و اشتراک را فعال کند.", show_alert=True)
             return
@@ -1764,6 +1912,55 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         if required_feature and not await bot_feature_allowed(chat.id, q.from_user.id, required_feature, context.bot):
             await q.answer("مالک گروه دسترسی این بخش را برایت فعال نکرده است.", show_alert=True)
             return
+    if data.startswith("anti_betrayal:"):
+        if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+            await q.answer("این تنظیم فقط داخل گروه قابل استفاده است.", show_alert=True)
+            return
+        try:
+            member = await context.bot.get_chat_member(chat.id, q.from_user.id)
+        except TelegramError:
+            await q.answer("مالک گروه بررسی نشد.", show_alert=True)
+            return
+        group_owner = member.status == "creator"
+        sudo = is_owner(q.from_user.id)
+        if not (group_owner or sudo):
+            await q.answer("فقط مالک گروه اجازه تغییر تنظیمات ضد خیانت را دارد.", show_alert=True)
+            return
+        parts = data.split(":")
+        config = settings(chat.id)
+        if parts[1] == "toggle":
+            current = int(config.get("anti_betrayal_enabled", 0) or 0)
+            if not current and not sudo:
+                await q.answer("فعال‌سازی اولیه ضد خیانت فقط توسط سودو انجام می‌شود.", show_alert=True)
+                return
+            value = 0 if current else 1
+            with db() as c:
+                c.execute("UPDATE group_settings SET anti_betrayal_enabled=?,updated_at=CURRENT_TIMESTAMP WHERE chat_id=?", (value, chat.id))
+                c.commit()
+        elif parts[1] == "mode":
+            value = "absolute" if config.get("anti_betrayal_mode", "smart") == "smart" else "smart"
+            with db() as c:
+                c.execute("UPDATE group_settings SET anti_betrayal_mode=?,updated_at=CURRENT_TIMESTAMP WHERE chat_id=?", (value, chat.id))
+                c.commit()
+        elif parts[1] in ("minutes", "sensitivity") and len(parts) == 3:
+            try:
+                delta = int(parts[2])
+            except ValueError:
+                await q.answer("مقدار نامعتبر است.", show_alert=True)
+                return
+            field = "anti_betrayal_minutes" if parts[1] == "minutes" else "anti_betrayal_sensitivity"
+            low, high = (1, 60) if parts[1] == "minutes" else (1, 50)
+            default = 2 if parts[1] == "minutes" else 8
+            value = max(low, min(high, int(config.get(field, default) or default) + delta))
+            with db() as c:
+                c.execute(f"UPDATE group_settings SET {field}=?,updated_at=CURRENT_TIMESTAMP WHERE chat_id=?", (value, chat.id))
+                c.commit()
+        else:
+            await q.answer("گزینه ضد خیانت نامعتبر است.", show_alert=True)
+            return
+        fake = Update(update.update_id, callback_query=q)
+        await show_panel(fake, context, "anti_betrayal")
+        return
     if data.startswith("lock:"):
         if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
             await q.answer("این بخش فقط داخل گروه قابل استفاده است.", show_alert=True)
@@ -3182,7 +3379,7 @@ async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE)
         "force_join_enable": force_join_enable_command, "force_join_disable": force_join_disable_command,
         "bot_status_limited": bot_status_limited_command, "bot_status_blocked": bot_status_blocked_command,
         "forward_status_channel": forward_status_channel_command, "forward_status_user": forward_status_user_command, "forward_status_all": forward_status_all_command,
-        "panel": panel, "settings": settings_command, "username": username_lock_command, "security": security_command,
+        "panel": panel, "settings": settings_command, "username": username_lock_command, "security": security_command, "anti_betrayal": anti_betrayal_command,
         "admins": admins_command, "owner": owner_command,
         "support": support_command, "warn": warn_command, "clearwarn": clearwarn_command, "mute": mute_command,
         "welcome_enable": welcome_enable_command, "welcome_disable": welcome_disable_command,
@@ -3230,11 +3427,12 @@ def register_handlers(application: Application) -> None:
         MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, welcome_new_members),
         group=-1,
     )
+    application.add_handler(ChatMemberHandler(anti_betrayal_member_update, ChatMemberHandler.CHAT_MEMBER), group=-1)
     handlers = [
         ("start", start), ("help", help_command), ("ping", ping), ("id", show_id), ("install", install_command), ("nickname", nickname_command),
         ("force_join_enable", force_join_enable_command), ("force_join_disable", force_join_disable_command),
         ("bot_status_limited", bot_status_limited_command), ("bot_status_blocked", bot_status_blocked_command),
-        ("panel", panel), ("settings", settings_command), ("username", username_lock_command),
+        ("panel", panel), ("settings", settings_command), ("anti_betrayal", anti_betrayal_command), ("username", username_lock_command),
         ("link_enable", link_lock_enable_command), ("link_disable", link_lock_disable_command),
         ("username_enable", username_lock_enable_command), ("username_disable", username_lock_disable_command), ("photo_enable", photo_lock_enable_command), ("photo_disable", photo_lock_disable_command), ("gif_enable", gif_lock_enable_command), ("gif_disable", gif_lock_disable_command), ("security", security_command),
         ("admins", admins_command),
