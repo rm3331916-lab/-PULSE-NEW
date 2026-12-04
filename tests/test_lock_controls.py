@@ -112,6 +112,24 @@ class LockPanelTests(unittest.TestCase):
         message = fake_message(text="کاربر", entities=[entity])
         self.assertIn("username", bot2_app.message_lock_matches(message, "کاربر"))
 
+    def test_username_lock_detects_clickable_telegram_profile_link(self):
+        entity = bot2_app.MessageEntity(
+            type=bot2_app.MessageEntity.TEXT_LINK,
+            offset=0,
+            length=6,
+            url="https://t.me/A2HAD5",
+        )
+        message = fake_message(text="A2HAD5", entities=[entity])
+        self.assertIn("username", bot2_app.message_lock_matches(message, "A2HAD5"))
+
+    def test_username_lock_detects_raw_telegram_profile_url(self):
+        value = "https://t.me/A2HAD5"
+        self.assertIn("username", bot2_app.message_lock_matches(fake_message(text=value), value))
+
+    def test_username_lock_does_not_treat_invite_link_as_profile_username(self):
+        value = "https://t.me/+inviteCode"
+        self.assertNotIn("username", bot2_app.message_lock_matches(fake_message(text=value), value))
+
     def test_profanity_matching_avoids_common_word_false_positive(self):
         self.assertNotIn("profanity", bot2_app.message_lock_matches(fake_message(text="کسی"), "کسی"))
         self.assertIn("profanity", bot2_app.message_lock_matches(fake_message(text="کصکش"), "کصکش"))
