@@ -60,8 +60,10 @@ class PanelNavigationTests(unittest.TestCase):
             can_change_info=False,
         )
         result = admin_permission_line(member)
-        self.assertIn("★", result)
-        self.assertIn("☆", result)
+        self.assertIn("حذف پیام: ★", result)
+        self.assertIn("محدودکردن اعضا: ☆", result)
+        self.assertIn("دعوت اعضا: ★", result)
+        self.assertIn("سنجاق پیام: ☆", result)
         self.assertNotIn("فعال", result)
         self.assertNotIn("غیرفعال", result)
 
