@@ -775,6 +775,8 @@ def bot_permissions_for(chat_id: int, user_id: int) -> dict:
     return result
 
 def panel_section_feature(section: str) -> str | None:
+    if section == "home": return "panel_access"
+    if section == "settings": return "configuration"
     if section == "locks" or re.fullmatch(r"locks_[2-5]", section): return "locks"
     if section == "group_locks": return "group_locks"
     if section in ("advanced_settings","advanced_settings_last","force_join_settings"): return "configuration"
@@ -811,7 +813,7 @@ def command_bot_feature(update: Update) -> str | None:
         "welcome": "welcome", "welcome_enable": "welcome", "welcome_disable": "welcome",
         "welcome_set": "welcome", "welcome_delete": "welcome",
         "report": "report_dm", "subscription": "configuration",
-        "admin_panel": "admin_management", "admin_access": "admin_management",
+        "admin_panel": "admin_management", "admin_access": "admin_management", "admins": "admin_management", "panel": "panel_access", "settings": "configuration",
         "special_member": "admin_management", "special_revoke": "admin_management",
     }
     return mapping.get(command)
@@ -905,7 +907,6 @@ def panel_footer(rows: list[list[InlineKeyboardButton]], back: str | None = "pan
     return InlineKeyboardMarkup(rows)
 MAIN_PANEL_ITEMS = [
     ("لیست ها", "panel:lists_1"),
-    ("DIGIANTI", "panel:digianti"),
     ("تنظیمات", "panel:settings"),
     ("راهنما", "panel:help"),
     ("پشتیبانی", "panel:support"),
@@ -1593,8 +1594,8 @@ def admin_access_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(rows)
 
 def special_duration_keyboard(target_id: int) -> InlineKeyboardMarkup:
-    rows = [[InlineKeyboardButton(f"{h} ساعت", callback_data=f"special:set:{target_id}:{h}") for h in range(start,start+5)]
-            for start in (2,7)]
+    rows = [[InlineKeyboardButton(f"{h} ساعت", callback_data=f"special:set:{target_id}:{h}") for h in (2,3,4,5,6)],
+            [InlineKeyboardButton(f"{h} ساعت", callback_data=f"special:set:{target_id}:{h}") for h in (7,8,9,10)]]
     rows.append([InlineKeyboardButton("لغو ویژه", callback_data=f"special:revoke:{target_id}")])
     return InlineKeyboardMarkup(rows)
 
@@ -1850,16 +1851,18 @@ async def admin_access_callback(update: Update, context: ContextTypes.DEFAULT_TY
     except TelegramError:
         await q.answer("فهرست مدیران دریافت نشد.",show_alert=True); return
     changed=0
+    updates=[]
+    for admin in admins:
+        if admin.status!=ChatMemberStatus.ADMINISTRATOR: continue
+        permissions=bot_permissions_for(chat.id,admin.user.id)
+        for key in features: permissions[key]=False
+        updates.append((chat.id,admin.user.id,json.dumps(permissions),q.from_user.id))
     with db() as c:
-        for admin in admins:
-            if admin.status!=ChatMemberStatus.ADMINISTRATOR: continue
-            permissions=bot_permissions_for(chat.id,admin.user.id)
-            for key in features: permissions[key]=False
-            c.execute("INSERT INTO bot_admin_permissions(chat_id,user_id,permissions_json,updated_by) VALUES(?,?,?,?) "
+        c.executemany("INSERT INTO bot_admin_permissions(chat_id,user_id,permissions_json,updated_by) VALUES(?,?,?,?) "
                       "ON CONFLICT(chat_id,user_id) DO UPDATE SET permissions_json=excluded.permissions_json,updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP",
-                      (chat.id,admin.user.id,json.dumps(permissions),q.from_user.id))
-            changed+=1
+                      updates)
         c.commit()
+    changed=len(updates)
     label="همه دسترسی‌ها" if parts[1]=="revokeall" else dict(BOT_PERMISSION_SECTIONS).get(next(iter(features)),next(iter(features)))
     await q.edit_message_text(f"دسترسی «{label}» برای {persian_digits(changed)} مدیر لغو شد.")
     await q.answer("انجام شد.")
