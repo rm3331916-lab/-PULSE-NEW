@@ -798,7 +798,6 @@ SETTINGS_ITEMS = [
     ("تنظیمات پیشرفته", "panel:advanced_settings"),
     ("تایید و برگشت", "panel:home"),
 ]
-
 def settings_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [InlineKeyboardButton(fancy_button_label(label), callback_data=callback)]
@@ -1001,7 +1000,8 @@ async def show_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         target = current_member.user
     except TelegramError:
         if target.id != actor.id:
-            await msg.reply_text("اطلاعات این کاربر در گروه پیدا نشد. روی پیام خودش ریپلای کن و «آیدی» را بفرست.")            return
+            await msg.reply_text("اطلاعات این کاربر در گروه پیدا نشد. روی پیام خودش ریپلای کن و «آیدی» را بفرست.")
+            return
 
     today = stats_today().isoformat()
     with db() as c:
@@ -1597,8 +1597,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             await q.answer("ابتدا سازنده باید دستور نصب را اجرا و اشتراک را فعال کند.", show_alert=True)
             return
         try:
-            member = await context.bot.get_chat_member(chat.id, q.from_user.id)
-            is_admin = member.status in (ChatMemberStatus.ADMINISTRATOR, "creator") or is_owner(q.from_user.id)
+            member = await context.bot.get_chat_member(chat.id, q.from_user.id)            is_admin = member.status in (ChatMemberStatus.ADMINISTRATOR, "creator") or is_owner(q.from_user.id)
         except TelegramError:
             is_admin = False
         if not is_admin:
@@ -2397,8 +2396,7 @@ async def unmute_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         # Delete the record only after Telegram confirms the restriction is gone.
         forget_moderation(chat_id, target.id, "mute")
         await update.effective_message.reply_text(
-            f"کاربر{target_mention(target)} از لیست سکوت اخراج شد.",
-            parse_mode="HTML",
+            f"کاربر{target_mention(target)} از لیست سکوت اخراج شد.",            parse_mode="HTML",
         )
     except (TelegramError, RuntimeError) as exc:
         LOG.warning("Unmute failed for user %s in group %s: %s", target.id, chat_id, exc)
