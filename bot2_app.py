@@ -410,7 +410,7 @@ async def is_channel_member(user_id: int, bot) -> bool:
         return False
 
 async def channel_join_prompt(message) -> None:
-    keyboard = InlineKeyboardMarkup([[InlineKeyboardButton("عضویت در کانال PULSE", url=CHANNEL_JOIN_URL)]])
+    keyboard = InlineKeyboardMarkup([[InlineKeyboardButton("『𓆩 ورود به کانال 𓆪』", url=CHANNEL_JOIN_URL)]])
     await message.reply_text("برای استفاده از دستورات مدیریتی ربات، ابتدا باید عضو کانال رسمی PULSE شوی.", reply_markup=keyboard)
 
 async def require_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
