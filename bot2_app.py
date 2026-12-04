@@ -304,10 +304,18 @@ def settings_keyboard() -> InlineKeyboardMarkup:
 def admin_permission_line(member) -> str:
     user = member.user
     name = html.escape(user.full_name or str(user.id))
-    permission_names = ("can_delete_messages", "can_restrict_members", "can_invite_users",
-                        "can_pin_messages", "can_manage_chat", "can_change_info")
-    marks = "".join("★" if getattr(member, key, False) else "☆" for key in permission_names)
-    return f'<a href="tg://user?id={user.id}">{name}</a> <code>{marks}</code>'
+    permissions = (
+        ("حذف پیام", "can_delete_messages"),
+        ("محدودکردن اعضا", "can_restrict_members"),
+        ("دعوت اعضا", "can_invite_users"),
+        ("سنجاق پیام", "can_pin_messages"),
+        ("مدیریت گروه", "can_manage_chat"),
+        ("تغییر اطلاعات", "can_change_info"),
+    )
+    is_owner_member = getattr(member, "status", None) == ChatMemberStatus.OWNER
+    lines = [f"{label}: {'★' if is_owner_member or getattr(member, key, False) else '☆'}"
+             for label, key in permissions]
+    return f'<a href="tg://user?id={user.id}">{name}</a>\\n' + " | ".join(lines)
 def toggle(v: int) -> str:
     """Show enabled settings with a filled star and disabled settings with an empty star."""
     return "★" if v else "☆"
