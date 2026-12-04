@@ -157,17 +157,13 @@ def message_lock_matches(msg, text: str) -> list[str]:
         matches.append("username")
     if re.search(r"#[\wآ-ی]+", text):
         matches.append("hashtag")
-    if re.search(r"[آ-ی]", text):
-        matches.append("persian")
-    if re.search(r"[A-Za-z]", text):
-        matches.append("english")
-    if re.search(r"(?:کیف[\u200c ]?پول|wallet)", text, re.I):
+    if re.search(r"(?:کیف[\u200c ]?پول|wallet)", text, re.I) or getattr(msg, "invoice", None) is not None or getattr(msg, "successful_payment", None) is not None:
         matches.append("wallet")
     if getattr(msg, "location", None) is not None or getattr(msg, "venue", None) is not None:
         matches.append("location")
     if re.search(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]", text):
         matches.append("emoji")
-    if re.search(r"(?:کص|کس|کیر|جنده|حرومزاده|fuck|shit|bitch)", text, re.I):
+    if re.search(r"(?<![\w])(?:کصکش|کص|کیر|جنده|حرومزاده)(?![\w])|(?<![A-Za-z])(?:fuck|shit|bitch)(?![A-Za-z])", text, re.I):
         matches.append("profanity")
     if getattr(msg, "contact", None) is not None:
         matches.append("contact")
@@ -189,6 +185,10 @@ def message_lock_matches(msg, text: str) -> list[str]:
         matches.append("inline")
     if getattr(msg, "video_note", None) is not None:
         matches.append("selfie")
+    if re.search(r"[آ-ی]", text):
+        matches.append("persian")
+    if re.search(r"[A-Za-z]", text):
+        matches.append("english")
     if getattr(msg, "text", None) or getattr(msg, "caption", None):
         matches.append("text")
     return matches
