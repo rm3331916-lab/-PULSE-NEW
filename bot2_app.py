@@ -71,6 +71,10 @@ PERSIAN_COMMAND_ALIASES = {
     "شناسه گروه": "id", "آیدی": "id", "آمار کاربر": "id",
     "قفل لینک": "link_enable", "بازکردن لینک": "link_disable", "باز کردن لینک": "link_disable", "غیرفعال کردن قفل لینک": "link_disable",
     "قفل یوزرنیم": "username_enable", "قفل_یوزرنیم": "username_enable", "قفل گیف": "gif_enable", "بازکردن گیف": "gif_disable", "باز کردن گیف": "gif_disable", "قفل عکس": "photo_enable", "بازکردن عکس": "photo_disable", "باز کردن عکس": "photo_disable",
+    "عضویت اجباری غیرفعال": "force_join_disable", "عضویت اجباری": "force_join_enable",
+    "عضویت چت": "force_join_enable", "عضویت لینک": "force_join_enable", "عضویت فوروارد": "force_join_enable",
+    "عضویت عکس": "force_join_enable", "عضویت فیلم": "force_join_enable", "عضویت گیف": "force_join_enable",
+    "عضویت موزیک": "force_join_enable", "عضویت فایل": "force_join_enable",
     "آمار": "report", "آمار گروه": "report",
     "شناسایی عضو": "member_report", "پرونده عضو": "member_report", "گزارش عضو": "member_report",
     "بررسی عضو": "suspicious_member_check", "آمار اعضا": "member_statistics",
@@ -149,6 +153,244 @@ def lock_action_keyboard(key: str, page: int) -> InlineKeyboardMarkup:
             for action, label in LOCK_ACTIONS.items()]
     rows.append([InlineKeyboardButton(fancy_button_label("بازگشت به قفل‌ها"), callback_data=f"lock:page:{page}")])
     return InlineKeyboardMarkup(rows)
+
+FORCE_JOIN_TYPES = (
+    ("chat", "چت"), ("link", "لینک"), ("forward", "فوروارد"), ("photo", "عکس"),
+    ("video", "فیلم"), ("gif", "گیف"), ("music", "موزیک"), ("file", "فایل"),
+)
+FORCE_JOIN_LABELS = dict(FORCE_JOIN_TYPES)
+FORCE_JOIN_TYPE_ALIASES = {
+    "چت": "chat", "پیام": "chat", "کانال": "chat", "همه": "chat",
+    "لینک": "link", "فوروارد": "forward", "عکس": "photo", "تصویر": "photo",
+    "فیلم": "video", "ویدیو": "video", "ویدئو": "video", "گیف": "gif",
+    "موزیک": "music", "موسیقی": "music", "آهنگ": "music", "فایل": "file",
+}
+
+def force_join_rows(chat_id: int) -> dict:
+    with db() as c:
+        rows = c.execute(
+            "SELECT content_type,channel_id,channel_ref,enabled FROM force_join_requirements WHERE chat_id=?",
+            (chat_id,),
+        ).fetchall()
+    return {row["content_type"]: dict(row) for row in rows}
+
+def set_force_join(chat_id: int, content_type: str, channel_id: int, channel_ref: str, enabled: int = 1) -> None:
+    if content_type not in FORCE_JOIN_LABELS:
+        raise ValueError("نوع محتوا نامعتبر است.")
+    ensure_group(chat_id)
+    with db() as c:
+        c.execute(
+            "INSERT INTO force_join_requirements(chat_id,content_type,channel_id,channel_ref,enabled) VALUES(?,?,?,?,?) "
+            "ON CONFLICT(chat_id,content_type) DO UPDATE SET channel_id=excluded.channel_id,channel_ref=excluded.channel_ref,enabled=excluded.enabled,updated_at=CURRENT_TIMESTAMP",
+            (chat_id, content_type, channel_id, channel_ref, int(bool(enabled))),
+        )
+        c.commit()
+
+def toggle_force_join(chat_id: int, content_type: str) -> bool:
+    with db() as c:
+        row = c.execute(
+            "SELECT enabled FROM force_join_requirements WHERE chat_id=? AND content_type=?",
+            (chat_id, content_type),
+        ).fetchone()
+        if not row:
+            return False
+        value = 0 if row["enabled"] else 1
+        c.execute(
+            "UPDATE force_join_requirements SET enabled=?,updated_at=CURRENT_TIMESTAMP WHERE chat_id=? AND content_type=?",
+            (value, chat_id, content_type),
+        )
+        c.commit()
+    return True
+
+def force_join_keyboard(chat_id: int) -> InlineKeyboardMarkup:
+    configured = force_join_rows(chat_id)
+    rows = []
+    for key, label in FORCE_JOIN_TYPES:
+        entry = configured.get(key)
+        state = "★" if entry and entry["enabled"] else "☆"
+        rows.append([InlineKeyboardButton(
+            fancy_button_label(f"{state} عضویت اجباری {label}"),
+            callback_data=f"forcejoin:toggle:{key}",
+        )])
+    rows.append([InlineKeyboardButton(fancy_button_label("توضیحات و راهنما ؟"), callback_data="forcejoin:help")])
+    rows.append([InlineKeyboardButton(fancy_button_label("تایید و برگشت"), callback_data="panel:advanced_settings")])
+    return InlineKeyboardMarkup(rows)
+
+def force_join_help_text() -> str:
+    return (
+        "┈┅┅━┃اطلاعات مهم┃━┅┅┈\n\n"
+        "💡 توضیحات ├با فعال‌سازی عضویت اجباری، اعضا برای ارسال محتوای انتخاب‌شده باید در کانال مشخص‌شده عضو باشند. "
+        "با فعال‌سازی عضویت اجباری چت، تا پیش از عضویت در کانال امکان ارسال پیام در گروه ندارند.\n\n"
+        "📝 انواع محتوا ├چت، لینک، فوروارد، عکس، فیلم، گیف، موزیک و فایل\n\n"
+        "👨‍💼 سطح دسترسی ├مدیران مجاز\n\n"
+        "┈┅┅━┃دستورات┃━┅┅┈\n\n"
+        "🔐 فعال‌سازی با یوزرنیم یا لینک عمومی کانال:\n"
+        "⅏ عضویت اجباری عکس @ChannelUsername\n"
+        "⅏ عضویت اجباری کانال https://t.me/ChannelUsername\n"
+        "⅏ عضویت عکس @ChannelUsername\n\n"
+        "🔐 فعال‌سازی با شناسه عددی کانال:\n"
+        "⅏ عضویت اجباری عکس -1001234567890\n"
+        "⅏ عضویت اجباری چت -1001234567890\n\n"
+        "🔓 غیرفعال‌سازی یک نوع محتوا:\n"
+        "⅏ عضویت اجباری غیرفعال عکس @ChannelUsername\n"
+        "⅏ عضویت اجباری غیرفعال عکس -1001234567890\n\n"
+        "🔓 غیرفعال‌سازی همه تنظیم‌های همان کانال:\n"
+        "⅏ عضویت اجباری غیرفعال @ChannelUsername\n"
+        "⅏ عضویت اجباری غیرفعال -1001234567890\n\n"
+        "📌موقعیت در فهرست ◄ تنظیمات › تنظیمات پیشرفته › تنظیم محتوا پیشرفته\n\n"
+        "🏅امتیاز دستور ◄ ⭐️⭐️⭐️"
+    )
+
+async def resolve_force_join_channel(raw_channel: str, bot):
+    value = (raw_channel or "").strip().strip("<>()[]{}.,")
+    if not value:
+        raise ValueError("شناسه یا یوزرنیم کانال را بفرست.")
+    if value.startswith("https://t.me/") or value.startswith("http://t.me/"):
+        value = value.split("t.me/", 1)[1].split("?", 1)[0].strip("/")
+        if value.startswith("+") or value.startswith("joinchat/") or value.startswith("c/"):
+            raise ValueError("برای کانال خصوصی، شناسه عددی کانال را بفرست؛ لینک دعوت به‌تنهایی قابل بررسی نیست.")
+        value = "@" + value.split("/", 1)[0]
+    elif value.startswith("t.me/"):
+        value = "@" + value[5:].split("/", 1)[0]
+    if value.startswith("@"):
+        lookup = value
+    elif value.lstrip("-").isdigit():
+        lookup = int(value)
+    else:
+        raise ValueError("فرمت کانال درست نیست؛ از @username یا شناسه عددی -100... استفاده کن.")
+    channel = await bot.get_chat(lookup)
+    if channel.type != ChatType.CHANNEL:
+        raise ValueError("شناسه واردشده مربوط به یک کانال نیست.")
+    bot_member = await bot.get_chat_member(channel.id, bot.id)
+    if bot_member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator"):
+        raise ValueError("ربات باید در کانال موردنظر مدیر باشد تا بتواند عضویت کاربران را بررسی کند.")
+    channel_ref = ("https://t.me/" + channel.username) if getattr(channel, "username", None) else (getattr(channel, "invite_link", None) or "")
+    if not channel_ref:
+        try:
+            channel_ref = await bot.export_chat_invite_link(channel.id)
+        except TelegramError:
+            channel_ref = ""
+    return channel, channel_ref
+
+async def force_join_enable_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    chat, message = update.effective_chat, update.effective_message
+    if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP) or not message:
+        return
+    if not await require_admin(update, context):
+        return
+    args = list(getattr(context, "_args", []) or [])
+    raw_text = normalize_text_command(message.text or "")
+    content_type = None
+    for phrase, kind in (
+        ("عضویت چت", "chat"), ("عضویت لینک", "link"), ("عضویت فوروارد", "forward"),
+        ("عضویت عکس", "photo"), ("عضویت فیلم", "video"), ("عضویت گیف", "gif"),
+        ("عضویت موزیک", "music"), ("عضویت فایل", "file"),
+    ):
+        if raw_text.startswith(normalize_text_command(phrase) + " "):
+            content_type = kind
+            break
+    if args and normalize_text_command(args[0]) in FORCE_JOIN_TYPE_ALIASES:
+        content_type = FORCE_JOIN_TYPE_ALIASES[normalize_text_command(args.pop(0))]
+    if content_type is None and args:
+        content_type = "chat"
+    if content_type is None or not args:
+        await message.reply_text(
+            "فرمت دستور:\nعضویت اجباری عکس @ChannelUsername\nیا\nعضویت اجباری عکس -1001234567890\n"
+            "برای عضویت اجباری همه پیام‌ها از «چت» استفاده کن."
+        )
+        return
+    try:
+        channel, channel_ref = await resolve_force_join_channel(args[0], context.bot)
+        set_force_join(chat.id, content_type, channel.id, channel_ref, 1)
+    except (ValueError, TelegramError) as exc:
+        await message.reply_text(f"تنظیم عضویت اجباری انجام نشد: {html.escape(str(exc))}", parse_mode="HTML")
+        return
+    label = FORCE_JOIN_LABELS[content_type]
+    await message.reply_text(
+        f"عضویت اجباری {label} برای کانال {html.escape(getattr(channel, 'title', str(channel.id)))} فعال شد.",
+        parse_mode="HTML",
+    )
+
+async def force_join_disable_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    chat, message = update.effective_chat, update.effective_message
+    if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP) or not message:
+        return
+    if not await require_admin(update, context):
+        return
+    args = list(getattr(context, "_args", []) or [])
+    if not args:
+        await message.reply_text(
+            "فرمت: عضویت اجباری غیرفعال @ChannelUsername\n"
+            "یا: عضویت اجباری غیرفعال -1001234567890\n"
+            "برای غیرفعال‌سازی فقط یک نوع، نام آن را هم بنویس؛ مثلاً: عضویت اجباری غیرفعال عکس @ChannelUsername"
+        )
+        return
+    content_type = None
+    if len(args) >= 2 and normalize_text_command(args[0]) in FORCE_JOIN_TYPE_ALIASES:
+        content_type = FORCE_JOIN_TYPE_ALIASES[normalize_text_command(args.pop(0))]
+    try:
+        channel, _ = await resolve_force_join_channel(args[0], context.bot)
+    except (ValueError, TelegramError) as exc:
+        await message.reply_text(f"کانال شناسایی نشد: {html.escape(str(exc))}", parse_mode="HTML")
+        return
+    with db() as c:
+        if content_type:
+            cur = c.execute(
+                "DELETE FROM force_join_requirements WHERE chat_id=? AND content_type=? AND channel_id=?",
+                (chat.id, content_type, channel.id),
+            )
+        else:
+            cur = c.execute(
+                "DELETE FROM force_join_requirements WHERE chat_id=? AND channel_id=?",
+                (chat.id, channel.id),
+            )
+        deleted = cur.rowcount
+        c.commit()
+    if deleted:
+        await message.reply_text("عضویت اجباری این کانال غیرفعال شد.")
+    else:
+        await message.reply_text("برای این کانال، تنظیم عضویت اجباری فعالی پیدا نشد.")
+
+def force_join_message_types(msg, text: str) -> set[str]:
+    kinds = {"chat"}
+    matches = set(message_lock_matches(msg, text))
+    for kind in ("link", "forward", "photo", "video", "gif", "music", "file"):
+        if kind in matches:
+            kinds.add(kind)
+    return kinds
+
+async def enforce_force_join(msg, chat, user, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    configured = force_join_rows(chat.id)
+    required = force_join_message_types(msg, msg.text or msg.caption or "")
+    for kind in required:
+        entry = configured.get(kind)
+        if not entry or not entry["enabled"]:
+            continue
+        try:
+            member = await context.bot.get_chat_member(int(entry["channel_id"]), user.id)
+            if member.status not in (ChatMemberStatus.LEFT, ChatMemberStatus.BANNED):
+                continue
+        except TelegramError as exc:
+            LOG.warning("Force-join membership check failed chat=%s channel=%s user=%s: %s",
+                        chat.id, entry["channel_id"], user.id, exc)
+        try:
+            await msg.delete()
+        except TelegramError as exc:
+            LOG.warning("Could not delete message blocked by force-join in %s: %s", chat.id, exc)
+        label = FORCE_JOIN_LABELS.get(kind, kind)
+        keyboard = InlineKeyboardMarkup(
+            [[InlineKeyboardButton(fancy_button_label("عضویت در کانال"), url=entry["channel_ref"])]]
+        ) if entry["channel_ref"] else None
+        try:
+            await context.bot.send_message(
+                chat.id,
+                f"برای ارسال {label} ابتدا باید عضو کانال مشخص‌شده شوی.",
+                reply_markup=keyboard,
+            )
+        except TelegramError as exc:
+            LOG.warning("Could not send force-join prompt in %s: %s", chat.id, exc)
+        return True
+    return False
 
 def set_lock_action(chat_id: int, key: str, action: int) -> None:
     if key not in LOCK_ACTION_FIELDS or action not in LOCK_ACTIONS:
@@ -327,6 +569,13 @@ def init_db() -> None:
         CREATE TABLE IF NOT EXISTS group_installations(
             chat_id INTEGER PRIMARY KEY, plan TEXT NOT NULL,
             installed_at TEXT NOT NULL, expires_at TEXT NOT NULL, installed_by INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS force_join_requirements(
+            chat_id INTEGER NOT NULL, content_type TEXT NOT NULL,
+            channel_id INTEGER NOT NULL, channel_ref TEXT NOT NULL DEFAULT '',
+            enabled INTEGER NOT NULL DEFAULT 1,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY(chat_id,content_type)
         );
         CREATE TABLE IF NOT EXISTS activity(
             chat_id INTEGER PRIMARY KEY, messages INTEGER NOT NULL DEFAULT 0,
@@ -545,9 +794,10 @@ def settings_keyboard() -> InlineKeyboardMarkup:
     ])
 
 def settings_submenu_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup([[
-        InlineKeyboardButton(fancy_button_label("تایید و برگشت"), callback_data="panel:settings")
-    ]])
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton(fancy_button_label("تنظیم محتوا پیشرفته"), callback_data="panel:force_join_settings")],
+        [InlineKeyboardButton(fancy_button_label("تایید و برگشت"), callback_data="panel:settings")],
+    ])
 
 def admin_permission_line(member) -> str:
     user = member.user
@@ -590,7 +840,8 @@ HELP_PAGES = [
     ("قفل گیف", "┈┅┅━┃اطلاعات مهم┃━┅┅┈\n\n💡 توضیحات ├با فعال سازی قفل گیف تمامی پیام ها حاوی گیف ، حذف خواهند شد.\n\n📝 نمونه مشابه ├تصاویر با فرمت gif و انیمیشن‌های گیف تلگرام\n\n🧑‍💻 سطح دسترسی ├مدیران مجاز\n\n┈┅┅━┃دستورات┃━┅┅┈\n\n🔓 فعال سازی دستور :\n\n⅏ قفل گیف\n\n🔓 غیرفعال سازی دستور :\n\n⅏ بازکردن گیف\n\n┈┅┅━┃دانستنی┃━┅┅┈\n\n📌موقعیت در فهرست ◄ تنظیمات › قفل چند وضعیت › صفحه سوم\n\n🏅امتیاز دستور ◄ ⭐️⭐️⭐️⭐️"),
     ("قفل عکس", "┈┅┅━┃اطلاعات مهم┃━┅┅┈\n\n💡 توضیحات ├با فعال سازی قفل عکس تمامی پیام ها حاوی عکس ، حذف خواهند شد.\n\n📝 نمونه مشابه ├تمامی فرمت های عکس مثل jpg یا png و..\n\n🧑‍💻 سطح دسترسی ├مدیران مجاز\n\n┈┅┅━┃دستورات┃━┅┅┈\n\n🔓 فعال سازی دستور :\n\n⅏ قفل عکس\n\n🔓 غیرفعال سازی دستور :\n\n⅏ بازکردن عکس\n\n┈┅┅━┃دانستنی┃━┅┅┈\n\n🗺موقعیت در فهرست ◄ تنظیمات › قفل چند وضعیت › صفحه سوم\n\n🥇امتیاز دستور ◄ ⭐️⭐️⭐️⭐️"),
     ("خوشامدگویی و فیلتر", "مدیریت خوشامدگویی اعضای تازه‌وارد:\n• خوشامدگویی فعال — روشن‌کردن پیام ورود\n• خوشامدگویی غیرفعال — خاموش‌کردن پیام ورود\n• تنظیم خوشامدگویی متن شما — ذخیره پیام متنی؛ برای چند متن تصادفی، هر متن را در یک خط جداگانه بنویس یا با || جدا کن.\n• تنظیم خوشامدگویی با ریپلای به رسانه و نوشتن کپشن — ذخیره رسانه و کپشن آن\n• حذف خوشامدگویی — پاک‌کردن متن و رسانه ذخیره‌شده\n\nمتغیرها: {groupname} نام گروه، {firstname} نام، {lastname} نام خانوادگی، {username} یوزرنیم، {grouprules} توضیحات/قوانین گروه، {grouplink} لینک گروه، {userid} شناسه عضو و {time} زمان.\nموقعیت در فهرست: مدیریت ← صفحه آخر؛ موقعیت در پاکسازی: صفحه دوم.\n\nساخت پاسخ خودکار:\nفیلتر کلمه | پاسخ\nمثال: فیلتر سلام | سلام، خوش اومدی!\nبرای دیدن فیلترها «فیلترها» و برای حذف «حذف فیلتر کلمه» را بفرست."),
-    ("امنیت و تحلیل", "در پنل امنیت، دکمه‌های ضداسپم، ضدسیل، قفل لینک و قفل فوروارد را روشن یا خاموش کن؛ وضعیت روی خود دکمه دیده می‌شود.\n\nبرای تحلیل موضوعات پیام، روی پیام عضو پاسخ بده و «تحلیل پیام» را بفرست. این قابلیت فقط الگوهای قابل مشاهده را بررسی می‌کند و شخصیت یا هویت واقعی افراد را تشخیص نمی‌دهد.")
+    ("امنیت و تحلیل", "در پنل امنیت، دکمه‌های ضداسپم، ضدسیل، قفل لینک و قفل فوروارد را روشن یا خاموش کن؛ وضعیت روی خود دکمه دیده می‌شود.\n\nبرای تحلیل موضوعات پیام، روی پیام عضو پاسخ بده و «تحلیل پیام» را بفرست. این قابلیت فقط الگوهای قابل مشاهده را بررسی می‌کند و شخصیت یا هویت واقعی افراد را تشخیص نمی‌دهد."),
+    ("عضویت اجباری | محتوای جداگانه", "┈┅┅━┃اطلاعات مهم┃━┅┅┈\n\n💡 توضیحات ├با فعال‌سازی عضویت اجباری، اعضا برای ارسال محتوای انتخاب‌شده باید در کانال مشخص‌شده عضو باشند. با فعال‌سازی عضویت اجباری چت، تا پیش از عضویت در کانال امکان ارسال پیام در گروه ندارند.\n\n📝 لیست محتوا ├چت، لینک، فوروارد، عکس، فیلم، گیف، موزیک و فایل\n\n👨‍💼 سطح دسترسی ├مدیران مجاز\n\n┈┅┅━┃دستورات┃━┅┅┈\n\n🔐 فعال‌سازی با یوزرنیم یا لینک عمومی کانال:\n⅏ عضویت اجباری عکس @ChannelUsername\n⅏ عضویت اجباری کانال https://t.me/ChannelUsername\n⅏ عضویت عکس @ChannelUsername\n\n🔐 فعال‌سازی با شناسه عددی کانال:\n⅏ عضویت اجباری عکس -1001234567890\n⅏ عضویت اجباری چت -1001234567890\n\n🔓 غیرفعال‌سازی یک نوع محتوا:\n⅏ عضویت اجباری غیرفعال عکس @ChannelUsername\n⅏ عضویت اجباری غیرفعال عکس -1001234567890\n\n🔓 غیرفعال‌سازی همه تنظیم‌های همان کانال:\n⅏ عضویت اجباری غیرفعال @ChannelUsername\n⅏ عضویت اجباری غیرفعال -1001234567890\n\n📌موقعیت در فهرست ◄ تنظیمات › تنظیمات پیشرفته › تنظیم محتوا پیشرفته\n\n🏅امتیاز دستور ◄ ⭐️⭐️⭐️")
 ]
 def help_keyboard(page: int) -> InlineKeyboardMarkup:
     row = []
@@ -1120,10 +1371,13 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
         }
         hints = {
             "group_locks": "این بخش جدا از قفل‌های پیام هنوز تنظیمات عملیاتی تعریف‌شده‌ای ندارد.",
-            "advanced_settings": "گزینه‌های این بخش هنوز تعریف نشده‌اند و فعلاً تنظیمی در این صفحه تغییر نمی‌کند.",
+            "advanced_settings": "تنظیمات پیشرفته گروه؛ برای عضویت اجباری محتوا، زیرمجموعه تنظیم محتوا پیشرفته را باز کن.",
         }
         text = panel_header(titles[section], update, hints[section])
         markup = settings_submenu_keyboard()
+    elif section == "force_join_settings":
+        text = panel_header("تنظیم محتوا پیشرفته", update, "وضعیت هر نوع عضویت اجباری را جداگانه روشن یا خاموش کن.")
+        markup = force_join_keyboard(gid)
     elif section == "core_permissions":
         if chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
             try:
@@ -1251,7 +1505,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         await q.edit_message_text(help_page_text(page, q.from_user), reply_markup=help_keyboard(page), parse_mode="HTML", disable_web_page_preview=True)
         return
     chat = q.message.chat if q.message else None
-    if data.startswith(("panel:", "toggle:", "stats:", "do:", "list:", "lock:")) and chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
+    if data.startswith(("panel:", "toggle:", "stats:", "do:", "list:", "lock:", "forcejoin:")) and chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
         if not await is_group_installed(chat.id):
             await q.answer("ابتدا سازنده باید دستور نصب را اجرا و اشتراک را فعال کند.", show_alert=True)
             return
@@ -1324,6 +1578,39 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         except (ValueError, IndexError):
             await q.answer("گزینه قفل نامعتبر است.", show_alert=True)
             return
+    if data.startswith("forcejoin:"):
+        if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+            await q.answer("این تنظیم فقط داخل گروه قابل استفاده است.", show_alert=True)
+            return
+        parts = data.split(":")
+        if len(parts) == 2 and parts[1] == "help":
+            body = force_join_help_text()
+            actor = html.escape(q.from_user.full_name or "کاربر")
+            await q.edit_message_text(
+                f'<b>راهنمای عضویت اجباری | محتوای جداگانه</b>\nدرخواست توسط: <a href="tg://user?id={q.from_user.id}">{actor}</a>\n\n{html.escape(body)}',
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(fancy_button_label("بازگشت به تنظیم محتوا"), callback_data="panel:force_join_settings")]]),
+                parse_mode="HTML",
+                disable_web_page_preview=True,
+            )
+            return
+        if len(parts) == 3 and parts[1] == "toggle":
+            kind = parts[2]
+            if kind not in FORCE_JOIN_LABELS:
+                await q.answer("نوع محتوا نامعتبر است.", show_alert=True)
+                return
+            configured = force_join_rows(chat.id).get(kind)
+            if not configured:
+                await q.answer(
+                    f"ابتدا کانال را با دستور «عضویت اجباری {FORCE_JOIN_LABELS[kind]} @ChannelUsername» تنظیم کن.",
+                    show_alert=True,
+                )
+                return
+            toggle_force_join(chat.id, kind)
+            fake = Update(update.update_id, callback_query=q)
+            await show_panel(fake, context, "force_join_settings")
+            return
+        await q.answer("درخواست نامعتبر است.", show_alert=True)
+        return
     if data.startswith("list:"):
         action = data.split(":", 1)[1]
         if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
@@ -2313,6 +2600,8 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
     else:
         if user.id in admin_ids:
             return
+    if await enforce_force_join(msg, chat, user, context):
+        return
     text = msg.text or msg.caption or ""
     key = (chat.id,user.id)
     now = time.monotonic()
@@ -2520,6 +2809,7 @@ async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE)
     context._args = args
     callbacks = {
         "start": start, "help": help_command, "ping": ping, "id": show_id, "install": install_command, "nickname": nickname_command,
+        "force_join_enable": force_join_enable_command, "force_join_disable": force_join_disable_command,
         "panel": panel, "settings": settings_command, "username": username_lock_command, "security": security_command,
         "admins": admins_command, "permissions": permissions_command, "owner": owner_command,
         "support": support_command, "warn": warn_command, "clearwarn": clearwarn_command, "mute": mute_command,
@@ -2570,6 +2860,7 @@ def register_handlers(application: Application) -> None:
     )
     handlers = [
         ("start", start), ("help", help_command), ("ping", ping), ("id", show_id), ("install", install_command), ("nickname", nickname_command),
+        ("force_join_enable", force_join_enable_command), ("force_join_disable", force_join_disable_command),
         ("panel", panel), ("settings", settings_command), ("username", username_lock_command),
         ("link_enable", link_lock_enable_command), ("link_disable", link_lock_disable_command),
         ("username_enable", username_lock_enable_command), ("username_disable", username_lock_disable_command), ("photo_enable", photo_lock_enable_command), ("photo_disable", photo_lock_disable_command), ("gif_enable", gif_lock_enable_command), ("gif_disable", gif_lock_disable_command), ("security", security_command),
