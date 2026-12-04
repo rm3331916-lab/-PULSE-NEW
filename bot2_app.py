@@ -15,6 +15,8 @@ from pathlib import Path
 from typing import Optional
 from zoneinfo import ZoneInfo
 
+from pulse.ai_moderation import analyze_message, ai_moderation_configured
+
 from telegram import (
     Update, InlineKeyboardButton, InlineKeyboardMarkup, BotCommand, MessageEntity,
     BotCommandScopeAllGroupChats, BotCommandScopeDefault, ChatPermissions,
@@ -256,6 +258,8 @@ def init_db() -> None:
             lock_forward INTEGER NOT NULL DEFAULT 0,
             anti_flood INTEGER NOT NULL DEFAULT 1,
             anti_spam INTEGER NOT NULL DEFAULT 1,
+            ai_moderation INTEGER NOT NULL DEFAULT 1,
+            auto_kick_bots INTEGER NOT NULL DEFAULT 1,
             bot_nickname TEXT NOT NULL DEFAULT '',
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
@@ -304,6 +308,11 @@ def init_db() -> None:
             c.execute("ALTER TABLE group_settings ADD COLUMN bot_nickname TEXT NOT NULL DEFAULT ''")
         except sqlite3.OperationalError:
             pass
+        for field, default in (("ai_moderation", 1), ("auto_kick_bots", 1)):
+            try:
+                c.execute(f"ALTER TABLE group_settings ADD COLUMN {field} INTEGER NOT NULL DEFAULT {default}")
+            except sqlite3.OperationalError:
+                pass
         for field in LOCK_ACTION_FIELDS.values():
             try:
                 c.execute(f"ALTER TABLE group_settings ADD COLUMN {field} INTEGER NOT NULL DEFAULT {1 if field == 'lock_link_action' else 0}")
@@ -337,7 +346,7 @@ def settings(chat_id: int) -> dict:
         return dict(row) if row else {}
 
 def set_setting(chat_id: int, key: str, value: int) -> None:
-    allowed = {"welcome", "lock_links", "lock_forward", "anti_flood", "anti_spam"}
+    allowed = {"welcome", "lock_links", "lock_forward", "anti_flood", "anti_spam", "ai_moderation", "auto_kick_bots"}
     if key not in allowed:
         return
     if key == "lock_links":
@@ -1199,7 +1208,11 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         key = parts[1]
         return_to = parts[2] if len(parts) > 2 and parts[2] in ("settings", "security") else "settings"
         s = settings(chat.id)
-        set_setting(chat.id, key, 0 if s.get(key,0) else 1)
+        new_value = 0 if s.get(key, 0) else 1
+        if key == "ai_moderation" and new_value and not ai_moderation_configured():
+            await q.answer("برای فعال‌کردن هوش مصنوعی، OPENAI_API_KEY را در Variables سرویس Railway تنظیم کن.", show_alert=True)
+            return
+        set_setting(chat.id, key, new_value)
         fake = Update(update.update_id, callback_query=q)
         await show_panel(fake, context, return_to)
         return
@@ -1314,8 +1327,8 @@ async def target_or_silent(update: Update, context: ContextTypes.DEFAULT_TYPE, p
     target = await resolve_target(update, context)
     if not target and update.effective_message:
         await update.effective_message.reply_text("کاربر را با ریپلای، شناسه عددی یا @username مشخص کن.")
-    if target and (target.is_bot or target.id == OWNER_ID):
-        await update.effective_message.reply_text("این کاربر قابل مدیریت نیست.")
+    if target and target.id == OWNER_ID:
+        await update.effective_message.reply_text("مالک ربات قابل مدیریت نیست.")
         return None
     if target and protect_group_admins:
         try:
@@ -1744,8 +1757,6 @@ async def welcome_new_members(update: Update, context: ContextTypes.DEFAULT_TYPE
         return
     inviter = msg.from_user
     for member in msg.new_chat_members:
-        if member.is_bot:
-            continue
         if inviter and inviter.id != member.id:
             with db() as c:
                 c.execute(
@@ -1754,6 +1765,19 @@ async def welcome_new_members(update: Update, context: ContextTypes.DEFAULT_TYPE
                 )
                 c.commit()
         s = settings(chat.id)
+        if member.is_bot:
+            # Telegram's is_bot flag is authoritative for Telegram bot accounts.
+            # Do not remove bots that have been promoted to group administrators.
+            if s.get("auto_kick_bots", 1) and not is_owner(member.id):
+                try:
+                    joined_member = await context.bot.get_chat_member(chat.id, member.id)
+                    if joined_member.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER):
+                        await context.bot.ban_chat_member(chat.id, member.id)
+                        await context.bot.unban_chat_member(chat.id, member.id, only_if_banned=True)
+                        LOG.info("Removed non-admin Telegram bot %s from group %s", member.id, chat.id)
+                except TelegramError as exc:
+                    LOG.warning("Could not remove Telegram bot %s from group %s: %s", member.id, chat.id, exc)
+            continue
         if not s.get("welcome",1):
             continue
         try:
