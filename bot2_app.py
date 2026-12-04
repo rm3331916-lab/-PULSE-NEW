@@ -157,10 +157,15 @@ def message_lock_matches(msg, text: str) -> list[str]:
     # Telegram may mark @usernames as MENTION entities; also inspect the
     # raw text with ASCII-only boundaries so Persian text next to an @name
     # does not prevent detection.
-    has_username_entity = any(entity.type == MessageEntity.MENTION for entity in entities)
+    # Accept both ordinary @username entities and Telegram's explicit
+    # text-mention entities. Also inspect raw text/captions because clients
+    # do not always provide entities consistently.
+    mention_types = {MessageEntity.MENTION, MessageEntity.TEXT_MENTION}
+    has_username_entity = any(entity.type in mention_types for entity in entities)
     has_username_text = re.search(
         r"(?<![A-Za-z0-9_])@[A-Za-z0-9_]{5,32}(?![A-Za-z0-9_])",
-        text,
+        text or "",
+        re.ASCII,
     ) is not None
     if has_username_entity or has_username_text:
         matches.append("username")
@@ -1049,6 +1054,26 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 key, action, page = parts[2], int(parts[3]), max(1, min(5, int(parts[4])))
                 if key not in LOCK_ACTION_FIELDS or action not in LOCK_ACTIONS or not any(k == key for k, _ in LOCK_PAGES[page - 1]):
                     raise ValueError
+                if action in (1, 2, 3, 4):
+                    try:
+                        bot_member = await context.bot.get_chat_member(chat.id, context.bot.id)
+                    except TelegramError as exc:
+                        LOG.warning("Could not verify PULSE permissions in %s: %s", chat.id, exc)
+                        await q.edit_message_text(
+                            panel_header(f"قفل {LOCK_REASON_LABELS[key]}", Update(update.update_id, callback_query=q),
+                                         "دسترسی ربات بررسی نشد. ربات را مدیر گروه کن و دوباره تلاش کن."),
+                            reply_markup=lock_action_keyboard(key, page), parse_mode="HTML",
+                        )
+                        return
+                    required = "can_delete_messages" if action == 1 else "can_restrict_members"
+                    if bot_member.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER) or not getattr(bot_member, required, False):
+                        permission_label = "حذف پیام‌ها" if action == 1 else "محدودکردن و اخراج اعضا"
+                        await q.edit_message_text(
+                            panel_header(f"قفل {LOCK_REASON_LABELS[key]}", Update(update.update_id, callback_query=q),
+                                         f"این عملکرد ذخیره نشد؛ ربات باید مجوز «{permission_label}» داشته باشد."),
+                            reply_markup=lock_action_keyboard(key, page), parse_mode="HTML",
+                        )
+                        return
                 set_lock_action(chat.id, key, action)
                 section = "locks" if page == 1 else f"locks_{page}"
                 fake = Update(update.update_id, callback_query=q)
@@ -1178,12 +1203,16 @@ def target_mention(user) -> str:
     return f'<a href="tg://user?id={user.id}">{name}</a>'
 
 
+def persian_digits(value: int) -> str:
+    return str(value).translate(str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹"))
+
+
 def lock_warning_text(user, reason: str, count: int, kicked: bool = False, kick_failed: bool = False) -> str:
-    """Build a user-facing warning that names the exact violated lock."""
+    """Build a concise clickable warning naming the exact lock and Persian count."""
     label = LOCK_REASON_LABELS.get(reason, "گروه")
-    message = f"{target_mention(user)} به دلیل قفل {label} اخطار گرفت. تعداد اخطار: {count}."
+    message = f"{target_mention(user)} به دلیل قفل {label} اخطار گرفت. تعداد اخطار: {persian_digits(count)}."
     if kicked:
-        return message + " از گروه اخراج شد."
+        return message + " به دلیل دریافت سه اخطار از گروه اخراج شد."
     if kick_failed:
         return message + " اما اخراج از گروه انجام نشد؛ دسترسی ربات به اخراج اعضا را بررسی کنید."
     return message
@@ -1520,10 +1549,21 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
     # Cache the admin roster so normal messages do not each trigger a Telegram API call.
     # If the roster cannot be refreshed, fail safe and do not moderate this message.
     try:
-        if user.id in await cached_admin_ids(chat.id, context.bot):
+        admin_ids = await cached_admin_ids(chat.id, context.bot)
+    except TelegramError as exc:
+        # If the full admin roster endpoint is temporarily unavailable, retry
+        # only this sender's status instead of silently disabling every lock.
+        LOG.warning("Could not refresh admin list for %s; checking sender directly: %s", chat.id, exc)
+        try:
+            sender_member = await context.bot.get_chat_member(chat.id, user.id)
+            if sender_member.status in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER):
+                return
+        except TelegramError as member_exc:
+            LOG.warning("Could not verify sender %s in %s; moderation skipped: %s", user.id, chat.id, member_exc)
             return
-    except TelegramError:
-        return
+    else:
+        if user.id in admin_ids:
+            return
     text = msg.text or msg.caption or ""
     key = (chat.id,user.id)
     now = time.monotonic()
@@ -1588,8 +1628,23 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
         elif action == 4:
             minutes = FLOOD_MUTE_MINUTES if reason == "flood" else 10
             until = datetime.now(timezone.utc) + timedelta(minutes=minutes)
-            await context.bot.restrict_chat_member(chat.id, user.id,
-                permissions=ChatPermissions(can_send_messages=False), until_date=until)
+            await context.bot.restrict_chat_member(
+                chat.id,
+                user.id,
+                permissions=ChatPermissions(
+                    can_send_messages=False,
+                    can_send_audios=False,
+                    can_send_documents=False,
+                    can_send_photos=False,
+                    can_send_videos=False,
+                    can_send_video_notes=False,
+                    can_send_voice_notes=False,
+                    can_send_polls=False,
+                    can_send_other_messages=False,
+                    can_add_web_page_previews=False,
+                ),
+                until_date=until,
+            )
     except TelegramError as exc:
         LOG.warning("Moderation action %s failed for %s in %s: %s", action, user.id, chat.id, exc)
     # The legacy anti-flood rule still applies its short mute after deleting the message.

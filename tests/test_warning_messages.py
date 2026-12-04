@@ -13,18 +13,18 @@ class LockWarningMessageTests(unittest.TestCase):
         self.assertIn("tg://user?id=123456", message)
         self.assertIn("کاربر آزمایشی", message)
         self.assertIn("به دلیل قفل یوزرنیم اخطار گرفت", message)
-        self.assertIn("تعداد اخطار: 1", message)
+        self.assertIn("تعداد اخطار: ۱", message)
 
     def test_third_warning_says_member_was_removed(self):
         message = bot2_app.lock_warning_text(self.user, "username", 3, kicked=True)
         self.assertIn("به دلیل قفل یوزرنیم اخطار گرفت", message)
-        self.assertIn("تعداد اخطار: 3", message)
+        self.assertIn("تعداد اخطار: ۳", message)
         self.assertIn("از گروه اخراج شد", message)
 
     def test_failed_third_warning_explains_missing_permission(self):
         message = bot2_app.lock_warning_text(self.user, "forward", 3, kick_failed=True)
         self.assertIn("به دلیل قفل فوروارد اخطار گرفت", message)
-        self.assertIn("تعداد اخطار: 3", message)
+        self.assertIn("تعداد اخطار: ۳", message)
         self.assertIn("اخراج از گروه انجام نشد", message)
 
 
