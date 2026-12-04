@@ -56,6 +56,8 @@ WEEKDAY_FA = ["دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشن
 PERSIAN_COMMAND_ALIASES = {
     "شروع": "start", "راهنما": "help", "پنل": "panel", "نصب": "install", "لقب ربات": "nickname",
     "تنظیمات": "settings", "امنیت": "security", "مدیران": "admins", "ضد خیانت": "anti_betrayal",
+    "ادمین": "admin_panel", "تنظیم ادمین": "admin_panel", "افزودن مدیر": "admin_panel",
+    "حذف ادمین": "demote_admin", "حذف مدیر": "demote_admin", "promoteadmin": "admin_panel", "demoteadmin": "demote_admin",
     "مالک": "owner", "پشتیبانی": "support",
     "پاکسازی لیست سکوت": "clear_mutes", "لیست سکوت": "list_mutes",
     "پاکسازی لیست بن": "clear_bans", "لیست بن": "list_bans",
@@ -1537,6 +1539,160 @@ async def anti_betrayal_member_update(update: Update, context: ContextTypes.DEFA
 
 async def security_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if await require_admin(update, context): await show_panel(update, context, "security")
+
+ADMIN_RIGHTS_FIELDS = (
+    ("can_change_info", "تغییر اطلاعات گروه", True),
+    ("can_restrict_members", "اخراج و محدودکردن", True),
+    ("can_delete_messages", "حذف پیام‌ها", True),
+    ("can_invite_users", "دعوت عضو جدید", True),
+    ("can_pin_messages", "سنجاق پیام‌ها", True),
+    ("can_manage_video_chats", "مدیریت ویس‌چت", True),
+    ("can_promote_members", "افزودن مدیر", False),
+    ("can_manage_topics", "مدیریت موضوع‌ها", False),
+)
+def admin_rights_keyboard(chat_id: int, target_id: int) -> InlineKeyboardMarkup:
+    with db() as c:
+        row = c.execute("SELECT rights_json FROM pending_admin_changes WHERE chat_id=? AND user_id=?", (chat_id, target_id)).fetchone()
+    try: rights = json.loads(row["rights_json"]) if row else {}
+    except (TypeError, ValueError): rights = {}
+    rows = [[InlineKeyboardButton(f"{'☑' if rights.get(k, default) else '◻'} {label}", callback_data=f"adminrights:toggle:{target_id}:{k}")]
+            for k, label, default in ADMIN_RIGHTS_FIELDS]
+    rows += [[InlineKeyboardButton("تأیید و بستن", callback_data=f"adminrights:confirm:{target_id}")],
+             [InlineKeyboardButton("انصراف", callback_data=f"adminrights:cancel:{target_id}")]]
+    return InlineKeyboardMarkup(rows)
+
+
+async def owner_group_check(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    chat, user = update.effective_chat, update.effective_user
+    if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP) or not user: return False
+    try: member = await context.bot.get_chat_member(chat.id, user.id)
+    except TelegramError: return False
+    if member.status != "creator":
+        if update.effective_message: await update.effective_message.reply_text("فقط صاحب گروه می‌تواند مدیر اضافه یا حذف کند.")
+        return False
+    if not await is_group_installed(chat.id):
+        if update.effective_message: await update.effective_message.reply_text("ابتدا نصب ربات در گروه را فعال کن.")
+        return False
+    if not await is_channel_member(user.id, context.bot):
+        if update.effective_message: await channel_join_prompt(update.effective_message)
+        return False
+    return True
+
+
+async def admin_panel_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await owner_group_check(update, context): return
+    message = update.effective_message
+    target = message.reply_to_message.from_user if message and message.reply_to_message else None
+    if not target or target.is_bot:
+        await message.reply_text("روی پیام کاربر ریپلای کن و بنویس «ادمین».")
+        return
+    if target.id == update.effective_user.id:
+        await message.reply_text("نمی‌توانی برای خودت دسترسی مدیر تعریف کنی.")
+        return
+    try: current = await context.bot.get_chat_member(update.effective_chat.id, target.id)
+    except TelegramError:
+        await message.reply_text("کاربر در گروه پیدا نشد.")
+        return
+    if current.status == "creator":
+        await message.reply_text("صاحب گروه قابل تغییر نیست.")
+        return
+    with db() as c:
+        row = c.execute("SELECT rights_json FROM bot_managed_admins WHERE chat_id=? AND user_id=?", (update.effective_chat.id, target.id)).fetchone()
+        rights_json = row["rights_json"] if row else json.dumps({k:d for k,_,d in ADMIN_RIGHTS_FIELDS})
+        c.execute("INSERT INTO pending_admin_changes(chat_id,user_id,mode,rights_json,requested_by) VALUES(?,?,?,?,?) "
+                  "ON CONFLICT(chat_id,user_id) DO UPDATE SET mode='promote',rights_json=excluded.rights_json,requested_by=excluded.requested_by,created_at=CURRENT_TIMESTAMP",
+                  (update.effective_chat.id,target.id,"promote",rights_json,update.effective_user.id))
+        c.commit()
+    await message.reply_text(f"تنظیم دسترسی‌های مدیر\\nکاربر: {html.escape(target.full_name)}\\n\\nدسترسی‌ها را انتخاب کن و «تأیید و بستن» را بزن.",
+                             reply_markup=admin_rights_keyboard(update.effective_chat.id,target.id),parse_mode="HTML")
+
+
+async def demote_admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await owner_group_check(update, context): return
+    message=update.effective_message
+    target=message.reply_to_message.from_user if message and message.reply_to_message else None
+    if not target:
+        await message.reply_text("روی پیام مدیر ریپلای کن و بنویس «حذف مدیر».")
+        return
+    try:
+        current=await context.bot.get_chat_member(update.effective_chat.id,target.id)
+        bot_member=await context.bot.get_chat_member(update.effective_chat.id,context.bot.id)
+        if current.status=="creator":
+            await message.reply_text("صاحب گروه قابل حذف نیست."); return
+        if current.status!=ChatMemberStatus.ADMINISTRATOR:
+            await message.reply_text("این کاربر مدیر گروه نیست."); return
+        if not getattr(bot_member,"can_promote_members",False):
+            await message.reply_text("ربات مجوز افزودن مدیران را ندارد."); return
+        await context.bot.promote_chat_member(update.effective_chat.id,target.id,
+            can_change_info=False,can_delete_messages=False,can_invite_users=False,
+            can_restrict_members=False,can_pin_messages=False,can_promote_members=False,
+            can_manage_video_chats=False,can_manage_topics=False,can_manage_chat=False)
+        with db() as c:
+            c.execute("DELETE FROM bot_managed_admins WHERE chat_id=? AND user_id=?",(update.effective_chat.id,target.id))
+            c.execute("DELETE FROM pending_admin_changes WHERE chat_id=? AND user_id=?",(update.effective_chat.id,target.id)); c.commit()
+        await message.reply_text(f"دسترسی مدیریت {html.escape(target.full_name)} حذف شد.",parse_mode="HTML")
+    except TelegramError as exc:
+        LOG.warning("Demote admin failed: %s",exc)
+        await message.reply_text("حذف مدیر انجام نشد؛ دسترسی ربات را بررسی کن.")
+
+
+async def admin_rights_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    q=update.callback_query
+    chat=q.message.chat if q.message else None
+    if not chat or chat.type not in (ChatType.GROUP,ChatType.SUPERGROUP):
+        await q.answer("این بخش فقط داخل گروه است.",show_alert=True); return
+    try: actor=await context.bot.get_chat_member(chat.id,q.from_user.id)
+    except TelegramError:
+        await q.answer("بررسی مالک گروه ممکن نشد.",show_alert=True); return
+    if actor.status!="creator":
+        await q.answer("فقط صاحب گروه اجازه تغییر دسترسی‌ها را دارد.",show_alert=True); return
+    parts=q.data.split(":")
+    try: target_id=int(parts[2])
+    except (ValueError,IndexError):
+        await q.answer("درخواست نامعتبر است.",show_alert=True); return
+    with db() as c:
+        row=c.execute("SELECT rights_json,requested_by FROM pending_admin_changes WHERE chat_id=? AND user_id=?",(chat.id,target_id)).fetchone()
+    if not row or int(row["requested_by"])!=q.from_user.id:
+        await q.answer("درخواست منقضی شده؛ دوباره دستور ادمین را روی پیام کاربر بزن.",show_alert=True); return
+    try: rights=json.loads(row["rights_json"] or "{}")
+    except (TypeError,ValueError): rights={}
+    if parts[1]=="toggle" and len(parts)==4:
+        key=parts[3]
+        defaults={k:d for k,_,d in ADMIN_RIGHTS_FIELDS}
+        if key not in defaults:
+            await q.answer("دسترسی نامعتبر است.",show_alert=True); return
+        rights[key]=not bool(rights.get(key,defaults[key]))
+        with db() as c:
+            c.execute("UPDATE pending_admin_changes SET rights_json=? WHERE chat_id=? AND user_id=?",(json.dumps(rights),chat.id,target_id)); c.commit()
+        await q.edit_message_reply_markup(reply_markup=admin_rights_keyboard(chat.id,target_id))
+        await q.answer("دسترسی تغییر کرد."); return
+    if parts[1]=="cancel":
+        with db() as c:
+            c.execute("DELETE FROM pending_admin_changes WHERE chat_id=? AND user_id=?",(chat.id,target_id)); c.commit()
+        await q.edit_message_text("تنظیم دسترسی مدیر لغو شد."); return
+    if parts[1]=="confirm":
+        try:
+            target=await context.bot.get_chat_member(chat.id,target_id)
+            bot_member=await context.bot.get_chat_member(chat.id,context.bot.id)
+            if target.status=="creator":
+                await q.answer("صاحب گروه قابل تغییر نیست.",show_alert=True); return
+            if bot_member.status!=ChatMemberStatus.ADMINISTRATOR or not getattr(bot_member,"can_promote_members",False):
+                await q.answer("ربات باید مدیر و دارای مجوز افزودن مدیران باشد.",show_alert=True); return
+            kwargs={k:bool(rights.get(k,d)) for k,_,d in ADMIN_RIGHTS_FIELDS}
+            await context.bot.promote_chat_member(chat.id,target_id,**kwargs)
+            with db() as c:
+                c.execute("INSERT INTO bot_managed_admins(chat_id,user_id,username,full_name,rights_json,added_by) VALUES(?,?,?,?,?,?) "
+                          "ON CONFLICT(chat_id,user_id) DO UPDATE SET username=excluded.username,full_name=excluded.full_name,rights_json=excluded.rights_json,added_by=excluded.added_by,updated_at=CURRENT_TIMESTAMP",
+                          (chat.id,target_id,target.user.username,target.user.full_name,json.dumps(kwargs),q.from_user.id))
+                c.execute("DELETE FROM pending_admin_changes WHERE chat_id=? AND user_id=?",(chat.id,target_id)); c.commit()
+            await q.edit_message_text(f"کاربر <a href=\\"tg://user?id={target_id}\\">{html.escape(target.user.full_name)}</a> مدیر شد.",parse_mode="HTML")
+        except TelegramError as exc:
+            LOG.warning("Promote admin failed: %s",exc)
+            await q.answer("افزودن مدیر انجام نشد؛ دسترسی ربات یا وضعیت کاربر را بررسی کن.",show_alert=True)
+        return
+    await q.answer("عملیات نامعتبر است.",show_alert=True)
+
+
 async def admins_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not await require_admin(update, context):
         return
@@ -1871,6 +2027,9 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         await q.edit_message_text(help_page_text(page, q.from_user), reply_markup=help_keyboard(page), parse_mode="HTML", disable_web_page_preview=True)
         return
     chat = q.message.chat if q.message else None
+    if data.startswith("adminrights:"):
+        await admin_rights_callback(update, context)
+        return
     if data.startswith(("panel:", "toggle:", "stats:", "do:", "list:", "lock:", "forcejoin:", "botstatus:", "forwardstatus:", "anti_betrayal:")) and chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
         if not await is_group_installed(chat.id):
             await q.answer("ابتدا سازنده باید دستور نصب را اجرا و اشتراک را فعال کند.", show_alert=True)
@@ -3389,7 +3548,7 @@ async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE)
         "bot_status_limited": bot_status_limited_command, "bot_status_blocked": bot_status_blocked_command,
         "forward_status_channel": forward_status_channel_command, "forward_status_user": forward_status_user_command, "forward_status_all": forward_status_all_command,
         "panel": panel, "settings": settings_command, "username": username_lock_command, "security": security_command, "anti_betrayal": anti_betrayal_command,
-        "admins": admins_command, "owner": owner_command,
+        "admins": admins_command, "admin_panel": admin_panel_command, "demote_admin": demote_admin_command, "owner": owner_command,
         "support": support_command, "warn": warn_command, "clearwarn": clearwarn_command, "mute": mute_command,
         "welcome_enable": welcome_enable_command, "welcome_disable": welcome_disable_command,
         "welcome_set": welcome_set_command, "welcome_delete": welcome_delete_command,
@@ -3444,7 +3603,7 @@ def register_handlers(application: Application) -> None:
         ("panel", panel), ("settings", settings_command), ("anti_betrayal", anti_betrayal_command), ("username", username_lock_command),
         ("link_enable", link_lock_enable_command), ("link_disable", link_lock_disable_command),
         ("username_enable", username_lock_enable_command), ("username_disable", username_lock_disable_command), ("photo_enable", photo_lock_enable_command), ("photo_disable", photo_lock_disable_command), ("gif_enable", gif_lock_enable_command), ("gif_disable", gif_lock_disable_command), ("security", security_command),
-        ("admins", admins_command),
+        ("admins", admins_command), ("admin_panel", admin_panel_command), ("demote_admin", demote_admin_command),
         ("owner", owner_command), ("support", support_command), ("warn", warn_command),
         ("mute", mute_command), ("unmute", unmute_command), ("ban", ban_command),
         ("unban", unban_command), ("kick", kick_command), ("welcome", welcome_command),
