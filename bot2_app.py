@@ -1241,15 +1241,37 @@ def persian_digits(value: int) -> str:
     return str(value).translate(str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹"))
 
 
+def lock_notice_reason(reason: str) -> str:
+    """Human-readable reason used in automatic moderation notices."""
+    if reason == "link":
+        return "لینک‌های نامناسب"
+    label = LOCK_REASON_LABELS.get(reason, "گروه")
+    return f"قفل {label}"
+
+
 def lock_warning_text(user, reason: str, count: int, kicked: bool = False, kick_failed: bool = False) -> str:
     """Build a concise clickable warning naming the exact lock and Persian count."""
-    label = LOCK_REASON_LABELS.get(reason, "گروه")
-    message = f"{target_mention(user)} به دلیل قفل {label} اخطار گرفت. تعداد اخطار: {persian_digits(count)}."
+    if reason == "link":
+        message = f"{target_mention(user)} به دلیل لینک‌های نامناسب اخطار گرفت. تعداد اخطار: {persian_digits(count)}."
+    else:
+        label = LOCK_REASON_LABELS.get(reason, "گروه")
+        message = f"{target_mention(user)} به دلیل قفل {label} اخطار گرفت. تعداد اخطار: {persian_digits(count)}."
     if kicked:
         return message + " به دلیل دریافت سه اخطار از گروه اخراج شد."
     if kick_failed:
         return message + " اما اخراج از گروه انجام نشد؛ دسترسی ربات به اخراج اعضا را بررسی کنید."
     return message
+
+
+def lock_action_notice(user, reason: str, action: int) -> str:
+    """Build success notices only for moderation actions that need a group notice."""
+    subject = f"کاربر گرامی {target_mention(user)}"
+    cause = lock_notice_reason(reason)
+    if action == 2:
+        return f"{subject} به دلیل {cause} از گروه مسدود شد."
+    if action == 4:
+        return f"{subject} به دلیل {cause} در گروه برای ۱۰ دقیقه سکوت شد."
+    return ""
 
 
 async def resolve_target(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1553,7 +1575,10 @@ async def preinstall_gate(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     raise ApplicationHandlerStop
 
 async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    msg, chat, user = update.effective_message, update.effective_chat, update.effective_user
+    msg, chat = update.effective_message, update.effective_chat
+    # Prefer the sender attached to the message itself; this is the Telegram
+    # profile object whose public username is displayed in the message header.
+    user = (getattr(msg, "from_user", None) if msg else None) or update.effective_user
     if not msg or not chat or not user or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
         return
     if not await is_group_installed(chat.id):
@@ -1607,11 +1632,23 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
         q.popleft()
     reason: Optional[str] = None
     action = 0
-    for lock_key in message_lock_matches(msg, text):
+    matched_locks = message_lock_matches(msg, text)
+    if "username" in matched_locks:
+        username_action = int(s.get(LOCK_ACTION_FIELDS["username"], 0) or 0)
+        LOG.info(
+            "Username lock candidate chat=%s user=%s sender_username=%s configured_action=%s",
+            chat.id, user.id, getattr(user, "username", None), username_action,
+        )
+    for lock_key in matched_locks:
         selected_action = int(s.get(LOCK_ACTION_FIELDS[lock_key], 0) or 0)
         if selected_action:
             reason, action = lock_key, selected_action
             break
+    if reason:
+        LOG.info(
+            "Moderation matched chat=%s user=%s reason=%s action=%s",
+            chat.id, user.id, reason, action,
+        )
     if not reason and s.get("anti_flood",1) and len(q) >= FLOOD_LIMIT:
         reason, action = "flood", 1
     if not reason and s.get("anti_spam",1):
@@ -1649,6 +1686,9 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
     try:
         if action == 2:
             await context.bot.ban_chat_member(chat.id, user.id)
+            await context.bot.send_message(
+                chat.id, lock_action_notice(user, reason, action), parse_mode="HTML"
+            )
         elif action == 3:
             count, kicked = await register_warning(chat.id, user, context.bot)
             warning_text = lock_warning_text(
@@ -1679,8 +1719,14 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
                 ),
                 until_date=until,
             )
+            await context.bot.send_message(
+                chat.id, lock_action_notice(user, reason, action), parse_mode="HTML"
+            )
     except TelegramError as exc:
-        LOG.warning("Moderation action %s failed for %s in %s: %s", action, user.id, chat.id, exc)
+        LOG.warning(
+            "Moderation action %s failed for reason=%s user=%s chat=%s: %s",
+            action, reason, user.id, chat.id, exc,
+        )
     # The legacy anti-flood rule still applies its short mute after deleting the message.
     if reason == "flood" and action == 1:
         try:
