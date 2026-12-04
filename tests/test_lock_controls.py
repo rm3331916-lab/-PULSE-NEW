@@ -78,11 +78,11 @@ class LockPanelTests(unittest.TestCase):
         self.assertEqual(
             callbacks[:5],
             [
-                "lock:select:link:0:1",
-                "lock:select:link:1:1",
-                "lock:select:link:2:1",
-                "lock:select:link:3:1",
-                "lock:select:link:4:1",
+                "lock:select:link:off:1",
+                "lock:select:link:delete:1",
+                "lock:select:link:ban:1",
+                "lock:select:link:warn:1",
+                "lock:select:link:mute:1",
             ],
         )
         self.assertEqual(callbacks[-1], "lock:page:1")
@@ -141,6 +141,10 @@ class LockPanelTests(unittest.TestCase):
             bot2_app.select_message_lock_action(matches, {"lock_username_action": 0}),
             (None, 0),
         )
+
+    def test_persian_username_aliases_resolve_to_english_command(self):
+        self.assertEqual(bot2_app.resolve_text_alias("قفل یوزرنیم"), ("username", []))
+        self.assertEqual(bot2_app.resolve_text_alias("قفل_یوزرنیم"), ("username", []))
 
     def test_username_lock_takes_priority_over_broader_matching_locks(self):
         matches = ["link", "username", "persian", "text"]
@@ -245,6 +249,11 @@ class LockPanelTests(unittest.TestCase):
                 saved = bot2_app.settings(-100123)
                 self.assertEqual(saved["lock_forward_action"], 4)
                 self.assertEqual(saved["lock_forward"], 1)
+                bot2_app.set_lock_action(-100123, "username", 0)
+                self.assertEqual(bot2_app.settings(-100123)["lock_username_action"], 0)
+                # Re-running schema initialization must preserve an intentional off setting.
+                bot2_app.init_db()
+                self.assertEqual(bot2_app.settings(-100123)["lock_username_action"], 0)
 
 
     def test_ai_and_bot_protection_settings_have_safe_defaults(self):
