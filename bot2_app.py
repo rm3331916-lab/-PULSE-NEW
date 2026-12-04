@@ -211,7 +211,7 @@ def message_lock_matches(msg, text: str) -> list[str]:
 
     # Strip invisible formatting characters sometimes inserted by mobile
     # keyboards/copy-paste, then scan both ordinary text and captions.
-    username_scan_text = re.sub(r"[\\u200b\\u200c\\u200d\\ufeff\\u2066-\\u2069]", "", text or "")
+    username_scan_text = re.sub(r"[\u200b\u200c\u200d\ufeff\u2066-\u2069]", "", text or "")
     has_username_text = re.search(
         r"(?<![A-Za-z0-9_@])@[A-Za-z][A-Za-z0-9_]{4,31}(?![A-Za-z0-9_])",
         username_scan_text,
@@ -323,7 +323,7 @@ def init_db() -> None:
             pass
         for field, default in (("ai_moderation", 1), ("auto_kick_bots", 1)):
             try:
-                c.execute(f"ALTER TABLE group_settings ADD COLUMN {field} INTEGER NOT NULL DEFAULT {default}")
+                c.execute(f"ALTER TABLE group_settings ADD COLUMN {field} INTEGER NOT NULL DEFAULT {1 if field in ('lock_link_action', 'lock_username_action') else 0}")
             except sqlite3.OperationalError:
                 pass
         for field in LOCK_ACTION_FIELDS.values():
@@ -333,6 +333,9 @@ def init_db() -> None:
                 pass
         # Preserve the old binary link/forward settings as the delete-message action.
         c.execute("UPDATE group_settings SET lock_link_action=1 WHERE lock_links=1 AND lock_link_action=0")
+        # Username blocking is enabled by default for existing groups as requested.
+        # Admins can still change this setting from the panel after startup.
+        c.execute("UPDATE group_settings SET lock_username_action=1 WHERE lock_username_action=0")
         c.execute("UPDATE group_settings SET lock_links=1 WHERE lock_link_action=1")
         c.execute("UPDATE group_settings SET lock_forward_action=1 WHERE lock_forward=1 AND lock_forward_action=0")
         c.commit()
