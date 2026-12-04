@@ -1498,12 +1498,13 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
                 try: await msg.reply_text(row["response"])
                 except TelegramError: pass
         return
-    try:
-        await msg.delete()
-        with db() as c:
-            c.execute("UPDATE activity SET deleted=deleted+1 WHERE chat_id=?", (chat.id,)); c.commit()
-    except TelegramError as exc:
-        LOG.warning("Could not delete message for %s in %s: %s", reason, chat.id, exc)
+    if action == 1 or reason in ("flood", "spam", "repeat"):
+        try:
+            await msg.delete()
+            with db() as c:
+                c.execute("UPDATE activity SET deleted=deleted+1 WHERE chat_id=?", (chat.id,)); c.commit()
+        except TelegramError as exc:
+            LOG.warning("Could not delete message for %s in %s: %s", reason, chat.id, exc)
     try:
         if action == 2:
             await context.bot.ban_chat_member(chat.id, user.id)
