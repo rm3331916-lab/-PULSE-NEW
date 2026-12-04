@@ -103,6 +103,7 @@ class LockPanelTests(unittest.TestCase):
             ("@Im_moodi_mm", "username"),
             ("متن @Im_moodi_mm متن", "username"),
             ("@Im_moodi_mm\\u200b", "username"),
+            ("@digiantiapi1bot", "username"),
         ]
         for value, expected in cases:
             with self.subTest(value=value):
@@ -239,6 +240,7 @@ class LockPanelTests(unittest.TestCase):
                 bot2_app.ensure_group(-100123, "test")
                 self.assertEqual(bot2_app.settings(-100123)["lock_link_action"], 1)
                 self.assertEqual(bot2_app.settings(-100123)["lock_forward_action"], 0)
+                self.assertEqual(bot2_app.settings(-100123)["lock_username_action"], 1)
                 bot2_app.set_lock_action(-100123, "forward", 4)
                 saved = bot2_app.settings(-100123)
                 self.assertEqual(saved["lock_forward_action"], 4)
