@@ -810,10 +810,8 @@ async def begin_admin_editor(update: Update, context: ContextTypes.DEFAULT_TYPE,
             (chat.id, target.id, mode, json.dumps(rights, ensure_ascii=False), update.effective_user.id),
         )
         c.commit()
-    title = "تنظیم دسترسی مدیر" if mode == "configure" else "ارتقای کاربر به مدیر"
     await message.reply_text(
-        f'{title}: <a href="tg://user?id={target.id}">{html.escape(target.full_name or str(target.id))}</a>\\n'
-        "مجوزها را انتخاب کن. تا زمانی که «تأیید و برگشت» را نزنی، تغییری در مقام کاربر ایجاد نمی‌شود.",
+        f'پنل دسترسی مدیران: <a href="tg://user?id={target.id}">{html.escape(target.full_name or str(target.id))}</a>',
         reply_markup=admin_rights_keyboard(chat.id, target.id, rights), parse_mode="HTML",
     )
 
