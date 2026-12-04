@@ -1615,7 +1615,7 @@ def admin_rights_keyboard(chat_id: int, target_id: int) -> InlineKeyboardMarkup:
     except (TypeError, ValueError): rights = {}
     rows = [[InlineKeyboardButton(f"{'☑' if rights.get(k, default) else '◻'} {label}", callback_data=f"adminrights:toggle:{target_id}:{k}")]
             for k, label, default in ADMIN_RIGHTS_FIELDS]
-    rows += [[InlineKeyboardButton("تأیید و بستن", callback_data=f"adminrights:confirm:{target_id}")],
+    rows += [[InlineKeyboardButton("تأیید و تغییرات", callback_data=f"adminrights:confirm:{target_id}")],
              [InlineKeyboardButton("انصراف", callback_data=f"adminrights:cancel:{target_id}")]]
     return InlineKeyboardMarkup(rows)
 
