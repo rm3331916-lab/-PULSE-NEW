@@ -1,3 +1,4 @@
+import asyncio
 import tempfile
 import unittest
 from pathlib import Path
@@ -120,7 +121,7 @@ class LockPanelTests(unittest.TestCase):
         message = fake_message(from_user=sender, text=value)
         self.assertIn("username", bot2_app.message_lock_matches(message, value))
 
-    async def test_username_lock_deletes_message_without_any_other_action(self):
+    def test_username_lock_deletes_message_without_any_other_action(self):
         from unittest.mock import AsyncMock
 
         with tempfile.TemporaryDirectory() as directory:
@@ -129,7 +130,7 @@ class LockPanelTests(unittest.TestCase):
                 bot2_app.init_db()
                 bot2_app.ensure_group(-100123, "test")
                 message = SimpleNamespace(delete=AsyncMock())
-                await bot2_app.delete_username_lock_message(message, -100123)
+                asyncio.run(bot2_app.delete_username_lock_message(message, -100123))
                 message.delete.assert_awaited_once_with()
                 self.assertEqual(bot2_app.settings(-100123)["lock_username_action"], 0)
                 with bot2_app.db() as connection:
@@ -158,10 +159,10 @@ class LockPanelTests(unittest.TestCase):
         message = fake_message(from_user=sender, text="سلام")
         self.assertNotIn("username", bot2_app.message_lock_matches(message, "سلام"))
 
-    def test_username_lock_detects_sender_chat_username(self):
+    def test_username_lock_ignores_sender_chat_username(self):
         sender_chat = SimpleNamespace(username="PublicGroup")
         message = fake_message(sender_chat=sender_chat, text="پیام از طرف گروه")
-        self.assertIn("username", bot2_app.message_lock_matches(message, "پیام از طرف گروه"))
+        self.assertNotIn("username", bot2_app.message_lock_matches(message, "پیام از طرف گروه"))
 
     def test_username_lock_detects_telegram_mention_entity(self):
         entity = bot2_app.MessageEntity(type=bot2_app.MessageEntity.MENTION, offset=0, length=7)
