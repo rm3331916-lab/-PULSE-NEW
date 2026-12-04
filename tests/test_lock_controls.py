@@ -135,6 +135,33 @@ class LockPanelTests(unittest.TestCase):
                     ("username", action),
                 )
 
+    def test_sticker_lock_detects_static_and_animated_stickers_and_uses_selected_action(self):
+        message = fake_message(sticker=object())
+        self.assertIn("sticker", bot2_app.message_lock_matches(message, ""))
+        for action in (1, 2, 3, 4):
+            with self.subTest(action=action):
+                self.assertEqual(
+                    bot2_app.select_message_lock_action(
+                        ["sticker"], {"lock_sticker_action": action}
+                    ),
+                    ("sticker", action),
+                )
+        self.assertEqual(
+            bot2_app.select_message_lock_action(
+                ["sticker"], {"lock_sticker_action": 0}
+            ),
+            (None, 0),
+        )
+
+    def test_sticker_lock_commands_and_help_entry_are_registered(self):
+        self.assertEqual(bot2_app.resolve_text_alias("قفل استیکر"), ("sticker_enable", []))
+        self.assertEqual(bot2_app.resolve_text_alias("بازکردن استیکر"), ("sticker_disable", []))
+        help_entry = next(body for title, body in bot2_app.HELP_PAGES if title == "قفل استیکر")
+        self.assertIn("قفل استیکر", help_entry)
+        self.assertIn("بازکردن استیکر", help_entry)
+        self.assertIn("صفحه پنجم", help_entry)
+        self.assertIn("حالت انتخاب شده در تنظیمات قفل‌ها", help_entry)
+
     def test_username_lock_can_be_disabled(self):
         matches = ["username"]
         self.assertEqual(
