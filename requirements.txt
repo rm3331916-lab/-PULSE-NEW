@@ -2,3 +2,4 @@ python-telegram-bot==22.5
 Telethon==1.45.0
 py-tgcalls[telethon]==3.0.1
 edge-tts>=7.0.0,<9.0.0
+openai>=1.55,<3

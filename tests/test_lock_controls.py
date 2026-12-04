@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import bot2_app
 
@@ -240,6 +240,56 @@ class LockPanelTests(unittest.TestCase):
                 saved = bot2_app.settings(-100123)
                 self.assertEqual(saved["lock_forward_action"], 4)
                 self.assertEqual(saved["lock_forward"], 1)
+
+
+    def test_ai_and_bot_protection_settings_have_safe_defaults(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "security.sqlite3"
+            with patch.object(bot2_app, "DB_PATH", database):
+                bot2_app.init_db()
+                bot2_app.ensure_group(-100123, "test")
+                saved = bot2_app.settings(-100123)
+                self.assertEqual(saved["ai_moderation"], 1)
+                self.assertEqual(saved["auto_kick_bots"], 1)
+
+    def test_target_or_silent_allows_non_admin_telegram_bot(self):
+        target = SimpleNamespace(id=456, is_bot=True, full_name="Group Helper", username="helperbot")
+        message = SimpleNamespace(reply_text=AsyncMock())
+        update = SimpleNamespace(
+            effective_message=message,
+            effective_chat=SimpleNamespace(id=-100123),
+            effective_user=SimpleNamespace(id=111),
+        )
+        context = SimpleNamespace(args=[], bot=SimpleNamespace())
+        with patch.object(bot2_app, "require_admin", new=AsyncMock(return_value=True)), \
+             patch.object(bot2_app, "resolve_target", new=AsyncMock(return_value=target)):
+            result = asyncio.run(
+                bot2_app.target_or_silent(update, context, protect_group_admins=False)
+            )
+        self.assertIs(result, target)
+        message.reply_text.assert_not_awaited()
+
+    def test_target_or_silent_still_protects_admin_bot_accounts(self):
+        target = SimpleNamespace(id=456, is_bot=True, full_name="Admin Helper", username="adminhelperbot")
+        message = SimpleNamespace(reply_text=AsyncMock())
+        update = SimpleNamespace(
+            effective_message=message,
+            effective_chat=SimpleNamespace(id=-100123),
+            effective_user=SimpleNamespace(id=111),
+        )
+        bot = SimpleNamespace(
+            get_chat_member=AsyncMock(return_value=SimpleNamespace(
+                status=bot2_app.ChatMemberStatus.ADMINISTRATOR
+            ))
+        )
+        context = SimpleNamespace(args=[], bot=bot)
+        with patch.object(bot2_app, "require_admin", new=AsyncMock(return_value=True)), \
+             patch.object(bot2_app, "resolve_target", new=AsyncMock(return_value=target)):
+            result = asyncio.run(
+                bot2_app.target_or_silent(update, context, protect_group_admins=True)
+            )
+        self.assertIsNone(result)
+        message.reply_text.assert_awaited_once()
 
 
 if __name__ == "__main__":
