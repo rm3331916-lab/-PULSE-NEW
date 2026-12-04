@@ -261,7 +261,7 @@ class LockPanelTests(unittest.TestCase):
             effective_user=SimpleNamespace(id=111),
         )
         context = SimpleNamespace(args=[], bot=SimpleNamespace())
-        with patch.object(bot2_app, "require_admin", new=AsyncMock(return_value=True)), \\
+        with patch.object(bot2_app, "require_admin", new=AsyncMock(return_value=True)), \
              patch.object(bot2_app, "resolve_target", new=AsyncMock(return_value=target)):
             result = asyncio.run(
                 bot2_app.target_or_silent(update, context, protect_group_admins=False)
@@ -283,7 +283,7 @@ class LockPanelTests(unittest.TestCase):
             ))
         )
         context = SimpleNamespace(args=[], bot=bot)
-        with patch.object(bot2_app, "require_admin", new=AsyncMock(return_value=True)), \\
+        with patch.object(bot2_app, "require_admin", new=AsyncMock(return_value=True)), \
              patch.object(bot2_app, "resolve_target", new=AsyncMock(return_value=target)):
             result = asyncio.run(
                 bot2_app.target_or_silent(update, context, protect_group_admins=True)
