@@ -100,6 +100,9 @@ class LockPanelTests(unittest.TestCase):
             ("سلام @A2HAD5", "username"),
             ("یوزرنیم:@A2HAD5!", "username"),
             ("(@A2HAD5)", "username"),
+            ("@Im_moodi_mm", "username"),
+            ("متن @Im_moodi_mm متن", "username"),
+            ("@Im_moodi_mm\\u200b", "username"),
         ]
         for value, expected in cases:
             with self.subTest(value=value):
