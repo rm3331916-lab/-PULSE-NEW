@@ -76,6 +76,7 @@ PERSIAN_COMMAND_ALIASES = {
     "عضویت عکس": "force_join_enable", "عضویت فیلم": "force_join_enable", "عضویت گیف": "force_join_enable",
     "عضویت موزیک": "force_join_enable", "عضویت فایل": "force_join_enable",
     "وضعیت ربات محدود": "bot_status_limited", "وضعیت ربات مسدود": "bot_status_blocked",
+    "وضعیت فوروارد کانال": "forward_status_channel", "وضعیت فوروارد کاربر": "forward_status_user", "وضعیت فوروارد کلی": "forward_status_all",
     "آمار": "report", "آمار گروه": "report",
     "شناسایی عضو": "member_report", "پرونده عضو": "member_report", "گزارش عضو": "member_report",
     "بررسی عضو": "suspicious_member_check", "آمار اعضا": "member_statistics",
@@ -497,8 +498,7 @@ def message_lock_matches(msg, text: str) -> list[str]:
         matches.append("profanity")
     if getattr(msg, "contact", None) is not None:
         matches.append("contact")
-    if getattr(msg, "photo", None):
-        matches.append("photo")
+    if getattr(msg, "photo", None):        matches.append("photo")
     if getattr(msg, "video", None):
         matches.append("video")
     # Telegram represents GIF-style animations as Message.animation; some clients
@@ -620,7 +620,7 @@ def init_db() -> None:
                     c.execute(f"ALTER TABLE group_settings ADD COLUMN {field} {sql_type} NOT NULL DEFAULT {default}")
             except sqlite3.OperationalError:
                 pass
-        for field, default in (("ai_moderation", 1), ("auto_kick_bots", 1), ("bot_status_mode", 2)):
+        for field, default in (("ai_moderation", 1), ("auto_kick_bots", 1), ("bot_status_mode", 2), ("forward_status_mode", 3)):
             try:
                 c.execute(f"ALTER TABLE group_settings ADD COLUMN {field} INTEGER NOT NULL DEFAULT {default}")
             except sqlite3.OperationalError:
@@ -813,10 +813,13 @@ def settings_submenu_keyboard(section: str = "advanced_settings") -> InlineKeybo
     rows.append([InlineKeyboardButton(fancy_button_label("تایید و برگشت"), callback_data="panel:settings")])
     return InlineKeyboardMarkup(rows)
 
-def bot_status_keyboard(current: int) -> InlineKeyboardMarkup:
+def advanced_settings_page2_keyboard(bot_mode: int, forward_mode: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton(fancy_button_label(f"{toggle(int(current == 1))} وضعیت ربات محدود"), callback_data="botstatus:set:1")],
-        [InlineKeyboardButton(fancy_button_label(f"{toggle(int(current == 2))} وضعیت ربات مسدود"), callback_data="botstatus:set:2")],
+        [InlineKeyboardButton(fancy_button_label(f"{toggle(int(bot_mode == 1))} وضعیت ربات محدود"), callback_data="botstatus:set:1")],
+        [InlineKeyboardButton(fancy_button_label(f"{toggle(int(bot_mode == 2))} وضعیت ربات مسدود"), callback_data="botstatus:set:2")],
+        [InlineKeyboardButton(fancy_button_label(f"{toggle(int(forward_mode == 1))} وضعیت فوروارد کانال"), callback_data="forwardstatus:set:1")],
+        [InlineKeyboardButton(fancy_button_label(f"{toggle(int(forward_mode == 2))} وضعیت فوروارد کاربر"), callback_data="forwardstatus:set:2")],
+        [InlineKeyboardButton(fancy_button_label(f"{toggle(int(forward_mode == 3))} وضعیت فوروارد کلی"), callback_data="forwardstatus:set:3")],
         [InlineKeyboardButton(fancy_button_label("صفحه قبل"), callback_data="panel:advanced_settings")],
         [InlineKeyboardButton(fancy_button_label("تایید و برگشت"), callback_data="panel:settings")],
     ])
@@ -863,7 +866,8 @@ HELP_PAGES = [
     ("قفل عکس", "┈┅┅━┃اطلاعات مهم┃━┅┅┈\n\n💡 توضیحات ├با فعال سازی قفل عکس تمامی پیام ها حاوی عکس ، حذف خواهند شد.\n\n📝 نمونه مشابه ├تمامی فرمت های عکس مثل jpg یا png و..\n\n🧑‍💻 سطح دسترسی ├مدیران مجاز\n\n┈┅┅━┃دستورات┃━┅┅┈\n\n🔓 فعال سازی دستور :\n\n⅏ قفل عکس\n\n🔓 غیرفعال سازی دستور :\n\n⅏ بازکردن عکس\n\n┈┅┅━┃دانستنی┃━┅┅┈\n\n🗺موقعیت در فهرست ◄ تنظیمات › قفل چند وضعیت › صفحه سوم\n\n🥇امتیاز دستور ◄ ⭐️⭐️⭐️⭐️"),
     ("خوشامدگویی و فیلتر", "مدیریت خوشامدگویی اعضای تازه‌وارد:\n• خوشامدگویی فعال — روشن‌کردن پیام ورود\n• خوشامدگویی غیرفعال — خاموش‌کردن پیام ورود\n• تنظیم خوشامدگویی متن شما — ذخیره پیام متنی؛ برای چند متن تصادفی، هر متن را در یک خط جداگانه بنویس یا با || جدا کن.\n• تنظیم خوشامدگویی با ریپلای به رسانه و نوشتن کپشن — ذخیره رسانه و کپشن آن\n• حذف خوشامدگویی — پاک‌کردن متن و رسانه ذخیره‌شده\n\nمتغیرها: {groupname} نام گروه، {firstname} نام، {lastname} نام خانوادگی، {username} یوزرنیم، {grouprules} توضیحات/قوانین گروه، {grouplink} لینک گروه، {userid} شناسه عضو و {time} زمان.\nموقعیت در فهرست: مدیریت ← صفحه آخر؛ موقعیت در پاکسازی: صفحه دوم.\n\nساخت پاسخ خودکار:\nفیلتر کلمه | پاسخ\nمثال: فیلتر سلام | سلام، خوش اومدی!\nبرای دیدن فیلترها «فیلترها» و برای حذف «حذف فیلتر کلمه» را بفرست."),
     ("امنیت و تحلیل", "در پنل امنیت، دکمه‌های ضداسپم، ضدسیل، قفل لینک و قفل فوروارد را روشن یا خاموش کن؛ وضعیت روی خود دکمه دیده می‌شود.\n\nبرای تحلیل موضوعات پیام، روی پیام عضو پاسخ بده و «تحلیل پیام» را بفرست. این قابلیت فقط الگوهای قابل مشاهده را بررسی می‌کند و شخصیت یا هویت واقعی افراد را تشخیص نمی‌دهد."),
-    ("وضعیت ربات", "┈┅┅━┃وضعیت ربات┃━┅┅┈\n\n👨‍💼 سطح دسترسی ├مدیران مجاز\n\n💡 توضیحات ├با فعال‌سازی وضعیت ربات محدود، ربات‌های تلگرامی با پسوند bot در گروه محدود می‌شوند و امکان ارسال پیام نخواهند داشت.\n\n🔓 فعال‌سازی دستور:\n⅏ وضعیت ربات محدود\n\n💡 توضیحات ├با فعال‌سازی وضعیت ربات مسدود، ربات‌های تلگرامی با پسوند bot از گروه اخراج می‌شوند. این حالت پیش‌فرض است.\n\n🔓 فعال‌سازی دستور (پیش‌فرض):\n⅏ وضعیت ربات مسدود\n\n📌موقعیت در فهرست ◄ تنظیمات › تنظیمات پیشرفته › صفحه آخر\n\n🏅امتیاز دستور ◄ ⭐️⭐️"),
+    ("وضعیت ربات", "┈┅┅━┃وضعیت ربات┃━┅┅┈\n\n👨‍💼 سطح دسترسی ├مدیران مجاز\n\n💡 توضیحات ├با فعال‌سازی وضعیت ربات محدود، ربات‌های تلگرامی با پسوند bot در گروه محدود می‌شوند و امکان ارسال پیام نخواهند داشت.\n\n🔓 فعال‌سازی دستور:\n⅏ وضعیت ربات محدود\n\n💡 توضیحات ├با فعال‌سازی وضعیت ربات مسدود، ربات‌های تلگرامی با پسوند bot از گروه اخراج می‌شوند. این حالت پیش‌فرض است.\n\n🔓 فعال‌سازی دستور (پیش‌فرض):\n⅏ وضعیت ربات مسدود\n\n📌موقعیت در فهرست ◄ تنظیمات › تنظیمات پیشرفته › صفحه دوم\n\n🏅امتیاز دستور ◄ ⭐️⭐️"),
+    ("وضعیت فوروارد", "┈┅┅━┃وضعیت فوروارد┃━┅┅┈\n\n👨‍💼 سطح دسترسی ├مدیران مجاز\n\n💡 توضیحات ├با فعال‌سازی وضعیت فوروارد کانال، پیام‌های فورواردی از کانال حذف می‌شوند.\n\n🔓 فعال‌سازی دستور:\n⅏ وضعیت فوروارد کانال\n\n💡 توضیحات ├با فعال‌سازی وضعیت فوروارد کاربر، پیام‌های فورواردی از کاربر حذف می‌شوند.\n\n🔓 فعال‌سازی دستور:\n⅏ وضعیت فوروارد کاربر\n\n💡 توضیحات ├با فعال‌سازی وضعیت فوروارد کلی، تمامی فورواردها حذف می‌شوند. این حالت پیش‌فرض است.\n\n🔓 فعال‌سازی دستور (پیش‌فرض):\n⅏ وضعیت فوروارد کلی\n\n📌موقعیت در فهرست ◄ تنظیمات › تنظیمات پیشرفته › صفحه دوم\n\n🏅امتیاز دستور ◄ ⭐️⭐️⭐️⭐️⭐️"),
     ("عضویت اجباری | محتوای جداگانه", "┈┅┅━┃اطلاعات مهم┃━┅┅┈\n\n💡 توضیحات ├با فعال‌سازی عضویت اجباری، اعضا برای ارسال محتوای انتخاب‌شده باید در کانال مشخص‌شده عضو باشند. با فعال‌سازی عضویت اجباری چت، تا پیش از عضویت در کانال امکان ارسال پیام در گروه ندارند.\n\n📝 لیست محتوا ├چت، لینک، فوروارد، عکس، فیلم، گیف، موزیک و فایل\n\n👨‍💼 سطح دسترسی ├مدیران مجاز\n\n┈┅┅━┃دستورات┃━┅┅┈\n\n🔐 فعال‌سازی با یوزرنیم یا لینک عمومی کانال:\n⅏ عضویت اجباری عکس @ChannelUsername\n⅏ عضویت اجباری کانال https://t.me/ChannelUsername\n⅏ عضویت عکس @ChannelUsername\n\n🔐 فعال‌سازی با شناسه عددی کانال:\n⅏ عضویت اجباری عکس -1001234567890\n⅏ عضویت اجباری چت -1001234567890\n\n🔓 غیرفعال‌سازی یک نوع محتوا:\n⅏ عضویت اجباری غیرفعال عکس @ChannelUsername\n⅏ عضویت اجباری غیرفعال عکس -1001234567890\n\n🔓 غیرفعال‌سازی همه تنظیم‌های همان کانال:\n⅏ عضویت اجباری غیرفعال @ChannelUsername\n⅏ عضویت اجباری غیرفعال -1001234567890\n\n📌موقعیت در فهرست ◄ تنظیمات › تنظیمات پیشرفته › تنظیم محتوا پیشرفته\n\n🏅امتیاز دستور ◄ ⭐️⭐️⭐️")
 ]
 def help_keyboard(page: int) -> InlineKeyboardMarkup:
@@ -997,8 +1001,7 @@ async def show_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         target = current_member.user
     except TelegramError:
         if target.id != actor.id:
-            await msg.reply_text("اطلاعات این کاربر در گروه پیدا نشد. روی پیام خودش ریپلای کن و «آیدی» را بفرست.")
-            return
+            await msg.reply_text("اطلاعات این کاربر در گروه پیدا نشد. روی پیام خودش ریپلای کن و «آیدی» را بفرست.")            return
 
     today = stats_today().isoformat()
     with db() as c:
@@ -1224,6 +1227,38 @@ async def bot_status_blocked_command(update: Update, context: ContextTypes.DEFAU
     set_bot_status_mode(chat.id, 2)
     await update.effective_message.reply_text("وضعیت ربات مسدود فعال شد.")
 
+
+def set_forward_status_mode(chat_id: int, mode: int) -> None:
+    if mode not in (1, 2, 3):
+        return
+    ensure_group(chat_id)
+    with db() as c:
+        c.execute("UPDATE group_settings SET forward_status_mode=?,updated_at=CURRENT_TIMESTAMP WHERE chat_id=?", (mode, chat_id))
+        c.commit()
+
+
+async def forward_status_command(update: Update, context: ContextTypes.DEFAULT_TYPE, mode: int) -> None:
+    if not await require_admin(update, context):
+        return
+    chat = update.effective_chat
+    if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+        return
+    set_forward_status_mode(chat.id, mode)
+    label = {1: "کانال", 2: "کاربر", 3: "کلی"}[mode]
+    await update.effective_message.reply_text(f"وضعیت فوروارد {label} فعال شد.")
+
+
+async def forward_status_channel_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await forward_status_command(update, context, 1)
+
+
+async def forward_status_user_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await forward_status_command(update, context, 2)
+
+
+async def forward_status_all_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await forward_status_command(update, context, 3)
+
 async def security_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if await require_admin(update, context): await show_panel(update, context, "security")
 async def admins_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1420,15 +1455,15 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
         titles = {
             "group_locks": "قفل های گروه",
             "advanced_settings": "تنظیمات پیشرفته | صفحه اول",
-            "advanced_settings_last": "تنظیمات پیشرفته | صفحه آخر",
+            "advanced_settings_last": "تنظیمات پیشرفته | صفحه دوم",
         }
         hints = {
             "group_locks": "این بخش جدا از قفل‌های پیام هنوز تنظیمات عملیاتی تعریف‌شده‌ای ندارد.",
             "advanced_settings": "تنظیم محتوا پیشرفته و سایر تنظیمات گروه در صفحه‌های بعدی قرار دارند.",
-            "advanced_settings_last": "وضعیت برخورد با ربات‌های تلگرامی تازه‌وارد را انتخاب کن.",
+            "advanced_settings_last": "وضعیت ربات‌ها و نوع فورواردهای قابل حذف را انتخاب کن.",
         }
         text = panel_header(titles[section], update, hints[section])
-        markup = bot_status_keyboard(int(s.get("bot_status_mode", 2) or 2)) if section == "advanced_settings_last" else settings_submenu_keyboard(section)
+        markup = advanced_settings_page2_keyboard(int(s.get("bot_status_mode", 2) or 2), int(s.get("forward_status_mode", 3) or 3)) if section == "advanced_settings_last" else settings_submenu_keyboard(section)
     elif section == "force_join_settings":
         text = panel_header("تنظیم محتوا پیشرفته", update, "وضعیت هر نوع عضویت اجباری را جداگانه روشن یا خاموش کن.")
         markup = force_join_keyboard(gid)
@@ -1497,8 +1532,7 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
             markup = panel_footer([[InlineKeyboardButton(fancy_button_label("گزارش گروه‌ها"), callback_data="do:groups")]])
     else:
         text, markup = panel_header("بخش پیدا نشد", update), panel_footer([])
-    if update.callback_query:
-        await update.callback_query.edit_message_text(text, reply_markup=markup, parse_mode="HTML", disable_web_page_preview=True)
+    if update.callback_query:        await update.callback_query.edit_message_text(text, reply_markup=markup, parse_mode="HTML", disable_web_page_preview=True)
     elif update.effective_message:
         await update.effective_message.reply_text(text, reply_markup=markup, parse_mode="HTML", disable_web_page_preview=True)
 
@@ -1750,6 +1784,25 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         fake = Update(update.update_id, callback_query=q)
         await show_panel(fake, context, "advanced_settings_last")
         return
+    if data.startswith("forwardstatus:set:"):
+        if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+            await q.answer("این تنظیم فقط داخل گروه قابل تغییر است.", show_alert=True)
+            return
+        member = await context.bot.get_chat_member(chat.id, q.from_user.id)
+        if member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator") and not is_owner(q.from_user.id):
+            return
+        try:
+            mode = int(data.rsplit(":", 1)[1])
+        except ValueError:
+            await q.answer("حالت نامعتبر است.", show_alert=True)
+            return
+        if mode not in (1, 2, 3):
+            await q.answer("حالت نامعتبر است.", show_alert=True)
+            return
+        set_forward_status_mode(chat.id, mode)
+        fake = Update(update.update_id, callback_query=q)
+        await show_panel(fake, context, "advanced_settings_last")
+        return
     if data.startswith("toggle:"):
         if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
             await q.answer("این تنظیم فقط داخل گروه قابل تغییر است.", show_alert=True)
@@ -1997,8 +2050,7 @@ async def target_or_silent(update: Update, context: ContextTypes.DEFAULT_TYPE, p
         if member.status in (ChatMemberStatus.ADMINISTRATOR, "creator"):
             await update.effective_message.reply_text(
                 f"{target_mention(target)} مدیر گروه است و قابل مدیریت نیست.",
-                parse_mode="HTML",
-            )
+                parse_mode="HTML",            )
             return None
     return target
 
@@ -2497,8 +2549,7 @@ async def filter_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         await update.effective_message.reply_text("فرمت: /filter کلمه | پاسخ"); return
     keyword, response = [x.strip() for x in raw.split("|",1)]
     if not keyword or not response:
-        await update.effective_message.reply_text("کلمه و پاسخ نباید خالی باشند."); return
-    with db() as c:
+        await update.effective_message.reply_text("کلمه و پاسخ نباید خالی باشند."); return    with db() as c:
         c.execute("INSERT INTO filters(chat_id,keyword,response) VALUES(?,?,?) ON CONFLICT(chat_id,keyword) DO UPDATE SET response=excluded.response",
                   (update.effective_chat.id,keyword.casefold(),response[:800]))
         c.commit()
@@ -2689,7 +2740,22 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
     # match the same message.
     if "username" in matched_locks:
         matched_locks = ["username"] + [key for key in matched_locks if key != "username"]
-    reason, action = select_message_lock_action(matched_locks, s)
+    forward_origin = getattr(msg, "forward_origin", None)
+    forward_mode = int(s.get("forward_status_mode", 3) or 3)
+    origin_type = getattr(forward_origin, "type", "") if forward_origin is not None else ""
+    origin_type = getattr(origin_type, "value", origin_type)
+    origin_type = str(origin_type).lower().rsplit(".", 1)[-1]
+    forward_matches = bool(forward_origin) and (
+        forward_mode == 3
+        or (forward_mode == 1 and origin_type == "channel")
+        or (forward_mode == 2 and origin_type in ("user", "hidden_user"))
+    )
+    if forward_matches:
+        reason, action = "forward_status", 1
+    else:
+        if forward_origin is not None:
+            matched_locks = [lock_key for lock_key in matched_locks if lock_key != "forward"]
+        reason, action = select_message_lock_action(matched_locks, s)
     if "username" in matched_locks and not reason:
         LOG.warning(
             "Username detected but username lock is disabled in chat=%s (configured_action=%s)",
@@ -2897,6 +2963,7 @@ async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE)
         "start": start, "help": help_command, "ping": ping, "id": show_id, "install": install_command, "nickname": nickname_command,
         "force_join_enable": force_join_enable_command, "force_join_disable": force_join_disable_command,
         "bot_status_limited": bot_status_limited_command, "bot_status_blocked": bot_status_blocked_command,
+        "forward_status_channel": forward_status_channel_command, "forward_status_user": forward_status_user_command, "forward_status_all": forward_status_all_command,
         "panel": panel, "settings": settings_command, "username": username_lock_command, "security": security_command,
         "admins": admins_command, "permissions": permissions_command, "owner": owner_command,
         "support": support_command, "warn": warn_command, "clearwarn": clearwarn_command, "mute": mute_command,
