@@ -280,6 +280,11 @@ async def member_report(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
             "SELECT COUNT(*) AS n FROM invited_members WHERE chat_id=? AND inviter_id=?",
             (chat.id, target_id),
         ).fetchone()["n"]
+        warning_row = conn.execute(
+            "SELECT count FROM warnings WHERE chat_id=? AND user_id=?",
+            (chat.id, target_id),
+        ).fetchone()
+        warning_count = int(warning_row["count"]) if warning_row else 0
         rank = conn.execute(
             "SELECT COUNT(*)+1 AS rank FROM ui_member_stats "
             "WHERE chat_id=? AND message_count>(SELECT COALESCE(message_count,0) "
@@ -313,6 +318,7 @@ async def member_report(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         f"\nحروف فارسی ثبت‌شده: {row['persian_chars']}\nحروف لاتین ثبت‌شده: {row['latin_chars']}"
         f"\nمیانگین طول پیام: {int(row['text_chars'] / max(row['message_count'], 1))} نویسه"
         f"\nتعداد اعضای اضافه‌شده: {added}"
+        f"\nتعداد اخطارها: {warning_count}"
         f"\nنشانه‌های تبلیغاتی: {row['promo_signals']}"
         f"\nامتیاز نشانه‌های ریسک: {score}/100 ({risk_label})"
         f"\nدلایل قابل مشاهده: {reasons_text}"
