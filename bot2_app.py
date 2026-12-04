@@ -1919,7 +1919,7 @@ async def welcome_set_command(update: Update, context: ContextTypes.DEFAULT_TYPE
     message = update.effective_message
     if not message or not update.effective_chat:
         return
-    raw = " ".join(context.args or []).strip()
+    raw = re.sub(r"(?is)^تنظیم\\s+خوشامدگویی\\s*", "", message.text or "", count=1).strip()
     reply = message.reply_to_message
     media_type, media_file_id = _welcome_media(reply)
     raw = re.sub(r"^(?:بدون\s+ریپلای\s+)?(?:متن\s+تصادفی\s*)", "", raw).strip()
