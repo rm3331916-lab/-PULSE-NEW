@@ -120,6 +120,24 @@ class LockPanelTests(unittest.TestCase):
         message = fake_message(from_user=sender, text=value)
         self.assertIn("username", bot2_app.message_lock_matches(message, value))
 
+    async def test_username_lock_deletes_message_without_any_other_action(self):
+        from unittest.mock import AsyncMock
+
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "username-lock.sqlite3"
+            with patch.object(bot2_app, "DB_PATH", database):
+                bot2_app.init_db()
+                bot2_app.ensure_group(-100123, "test")
+                message = SimpleNamespace(delete=AsyncMock())
+                await bot2_app.delete_username_lock_message(message, -100123)
+                message.delete.assert_awaited_once_with()
+                self.assertEqual(bot2_app.settings(-100123)["lock_username_action"], 0)
+                with bot2_app.db() as connection:
+                    deleted = connection.execute(
+                        "SELECT deleted FROM activity WHERE chat_id=?", (-100123,)
+                    ).fetchone()[0]
+                self.assertEqual(deleted, 1)
+
     def test_lock_action_notices_describe_link_mute_and_ban(self):
         user = SimpleNamespace(id=123456, full_name="Test User", username="testuser")
         mute_notice = bot2_app.lock_action_notice(user, "link", 4)
