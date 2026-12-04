@@ -60,8 +60,8 @@ PERSIAN_COMMAND_ALIASES = {
     "پاکسازی لیست بن": "clear_bans", "لیست بن": "list_bans",
     "پاکسازی لیست اخطار": "clear_warnings", "لیست اخطار": "list_warnings",
     "تعداد اخطار": "warning_config",
-    "اخطار": "warn", "سکوت": "mute", "رفع سکوت": "unmute",
-    "بن": "ban", "مسدود": "ban", "مسدودسازی": "ban", "رفع مسدودی": "unban", "سیک": "kick", "اخراج": "kick",
+    "اخطار": "warn", "سکوت": "mute", "رفع سکوت": "unmute", "حذف سکوت": "unmute",
+    "بن": "ban", "مسدود": "ban", "مسدودسازی": "ban", "رفع مسدودی": "unban", "حذف بن": "unban", "سیک": "kick", "اخراج": "kick",
     "خوشامدگویی": "welcome", "فیلتر": "filter", "فیلترها": "filters",
     "حذف فیلتر": "unfilter", "قفل": "lock", "گزارش": "report",
     "اشتراک": "subscription", "اتصال": "ping", "شناسه": "id",
@@ -1399,12 +1399,30 @@ def mute_duration(args: list[str], has_reply: bool = False) -> tuple[int, str]:
 
 
 async def resolve_target(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Resolve a replied user, text mention, numeric ID, or a previously seen @username."""
+    """Resolve a real replied user, or an ID/@username written in the replied-to message."""
     message, chat = update.effective_message, update.effective_chat
     if not message or not chat:
         return None
-    if message.reply_to_message and message.reply_to_message.from_user:
-        return message.reply_to_message.from_user
+
+    # A reply to a member's actual Telegram message targets that member.
+    # A reply to the admin's own text containing an ID/@username targets the
+    # referenced member instead of mistakenly targeting the admin.
+    replied = message.reply_to_message
+    if replied:
+        for entity in (replied.entities or []):
+            if entity.type == MessageEntity.TEXT_MENTION and entity.user:
+                return entity.user
+        replied_raw = None
+        for match in re.finditer(r"(?<![A-Za-z0-9_])@[A-Za-z][A-Za-z0-9_]{4,31}|(?<!\d)[0-9۰-۹٠-٩]{5,}(?!\d)", replied.text or replied.caption or ""):
+            replied_raw = match.group(0)
+            break
+        if replied_raw:
+            resolved = await resolve_user_reference(replied_raw, chat.id, context)
+            if resolved:
+                return resolved
+        if replied.from_user:
+            return replied.from_user
+
     for entity in (message.entities or []):
         if entity.type == MessageEntity.TEXT_MENTION and entity.user:
             return entity.user
@@ -1417,43 +1435,48 @@ async def resolve_target(update: Update, context: ContextTypes.DEFAULT_TYPE):
             break
     if raw is None:
         return None
+    return await resolve_user_reference(raw, chat.id, context)
 
+
+async def resolve_user_reference(raw: str, chat_id: int, context: ContextTypes.DEFAULT_TYPE):
+    """Resolve a numeric Telegram ID or a previously-seen group username."""
+    raw = raw.strip().rstrip(",")
+    cached_user = None
     if raw.startswith("@"):
         username = raw[1:].casefold()
         if not re.fullmatch(r"[a-z][a-z0-9_]{4,31}", username):
             return None
         with db() as c:
-            row = c.execute(
+            cached_user = c.execute(
                 "SELECT user_id,username,full_name FROM seen_members "
                 "WHERE chat_id=? AND lower(username)=?",
-                (chat.id, username),
+                (chat_id, username),
             ).fetchone()
-        if not row:
+        if not cached_user:
             return None
-        user_id = int(row["user_id"])
-        cached_user = row
+        user_id = int(cached_user["user_id"])
     else:
         normalized_id = normalize_user_id_digits(raw)
         if not normalized_id.isdigit() or int(normalized_id) <= 0:
             return None
         user_id = int(normalized_id)
-        cached_user = None
+        with db() as c:
+            cached_user = c.execute(
+                "SELECT user_id,username,full_name FROM seen_members WHERE chat_id=? AND user_id=?",
+                (chat_id, user_id),
+            ).fetchone()
 
     try:
-        return (await context.bot.get_chat_member(chat.id, user_id)).user
+        return (await context.bot.get_chat_member(chat_id, user_id)).user
     except TelegramError:
-        if cached_user is None:
-            with db() as c:
-                cached_user = c.execute(
-                    "SELECT user_id,username,full_name FROM seen_members WHERE chat_id=? AND user_id=?",
-                    (chat.id, user_id),
-                ).fetchone()
+        if not cached_user:
+            return None
         from telegram import User
         return User(
             id=user_id,
-            first_name=(cached_user["full_name"] if cached_user else "") or str(user_id),
+            first_name=(cached_user["full_name"] or "") or str(user_id),
             is_bot=False,
-            username=(cached_user["username"] if cached_user else None),
+            username=cached_user["username"],
         )
 
 
