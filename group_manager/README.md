@@ -14,6 +14,12 @@ This is a second, independent Telegram bot inside the PULSE repository. It does 
 
 Moderation commands are limited to group administrators. The bot must be added to the group and promoted with the permissions needed for each action (Ban Users, Restrict Members, and Pin Messages).
 
+## Username-content lock
+
+Inside a group, an administrator can send `/username` (or `/قفل_یوزرنیم`) to open the control buttons. Choose **حذف پیام** to delete ordinary members' messages only when the message content contains an `@username` mention or a Telegram profile link such as `t.me/username`; choose **خاموش** to disable it. Ordinary messages remain, sender profile usernames are not inspected, and administrators' messages are exempt. The bot needs Telegram's **Delete Messages** permission.
+
+The selected mode is held in memory per group and resets when the service restarts because this service currently has no database or mounted persistent volume.
+
 ## Railway deployment
 
 Create a new service for this same repository and use branch feature/group-manager-bot.
