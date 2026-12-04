@@ -69,6 +69,7 @@ PERSIAN_COMMAND_ALIASES = {
     "حذف فیلتر": "unfilter", "قفل": "lock", "گزارش": "report",
     "اشتراک": "subscription", "اتصال": "ping", "شناسه": "id",
     "شناسه گروه": "id", "آیدی": "id", "آمار کاربر": "id",
+    "قفل لینک": "link_enable", "بازکردن لینک": "link_disable", "باز کردن لینک": "link_disable", "غیرفعال کردن قفل لینک": "link_disable",
     "قفل یوزرنیم": "username_enable", "قفل_یوزرنیم": "username_enable", "بازکردن یوزرنیم": "username_disable", "باز کردن یوزرنیم": "username_disable", "بازکردن قفل یوزرنیم": "username_disable", "باز کردن قفل یوزرنیم": "username_disable", "غیرفعال کردن قفل یوزرنیم": "username_disable", "غیرفعال‌کردن قفل یوزرنیم": "username_disable", "حذف قفل یوزرنیم": "username_disable", "حذف اخطار": "clearwarn", "لغو اخطار": "clearwarn", "پاک کردن اخطار": "clearwarn",
     "آمار": "report", "آمار گروه": "report",
     "شناسایی عضو": "member_report", "پرونده عضو": "member_report", "گزارش عضو": "member_report",
@@ -578,6 +579,7 @@ HELP_PAGES = [
     ("مدیریت اعضا | بن و اخراج", "دستورها:\n• بن — مسدودکردن دائمی عضو (با ریپلای یا شناسه)\n• مسدود — همان دستور بن\n• سیک — اخراج عضو بدون نگه‌داشتن مسدودی\n• اخراج — همان دستور سیک\n• رفع مسدودی — با شناسه یا یوزرنیم ثبت‌شده\n• لیست بن — نمایش افراد بن‌شده و وضعیت ثبت‌شده\n• پاکسازی لیست بن — رفع بن همه افراد ثبت‌شده در فهرست\n\nدر فهرست، نام عضو قابل انتخاب است و در صورت نبود یوزرنیم، نام و شناسه تلگرام نمایش داده می‌شود. سوابق قبلی فقط تا جایی قابل بازیابی‌اند که تلگرام و اطلاعات اعضای شناخته‌شده گروه اجازه بدهند."),
     ("مدیریت اعضا | اخطار", "دستورها:\n• اخطار — ثبت یک اخطار برای عضو (با ریپلای یا شناسه)\n• لیست اخطار — نمایش افراد و تعداد اخطارها\n• پاکسازی لیست اخطار — صفرکردن اخطارهای ثبت‌شده گروه\n• حذف اخطار — پاک‌کردن اخطارهای یک عضو\n• تعداد اخطار ۳ تا ۱۰ — تعیین حد اخطار\n• تعداد اخطار ۵ اخراج — با رسیدن به حد، عضو اخراج می‌شود\n• تعداد اخطار ۵ سکوت ۶۰ — با رسیدن به حد، عضو ۶۰ دقیقه سکوت می‌شود\n\nحالت پیش‌فرض، اخراج پس از ۳ اخطار است. حد مجاز از ۳ تا ۱۰ است. بعد از اجرای موفق اقدام نهایی، شمارش اخطارهای آن عضو از نو آغاز می‌شود."),
     ("مدیریت اعضا | شناسایی", "برای پرونده و بررسی عضو، روی پیام او پاسخ بده و «پرونده عضو» یا «بررسی عضو» را بفرست. همچنین «آمار اعضا» و «اعضای فعال» گزارش گروه را نمایش می‌دهند."),
+    ("قفل لینک", "با فعال‌سازی قفل لینک، پیام‌های دارای لینک معمولی یا هایپرلینک حذف یا طبق اقدام انتخاب‌شده مدیریت می‌شوند.\n\nنمونه مشابه: https://t.me/go\n\nدستورها:\n• قفل لینک — فعال‌سازی قفل با حالت پیش‌فرض حذف پیام\n• بازکردن لینک (یا باز کردن لینک) — غیرفعال‌سازی قفل\n\nتنظیم نوع برخورد: از مسیر تنظیمات ← قفل‌ها، روی قفل لینک بزن و یکی از حالت‌های حذف پیام، مسدودکردن، اخطار یا سکوت را انتخاب کن. این انتخاب برای پیام‌های دارای لینک اجرا می‌شود.\n\nسطح دسترسی: مدیران مجاز.\nموقعیت در فهرست: تنظیمات ← قفل چندوضعیتی ← صفحه اول.\nامتیاز دستور: ⭐️⭐️⭐️⭐️⭐️."),
     ("قفل یوزرنیم", "قفل یوزرنیم برای حذف پیام‌های حاوی تگ و منشن کانال یا کاربر مانند @username است.\n\nدستورها:\n• قفل یوزرنیم — فعال‌کردن قفل و حذف پیام‌های دارای یوزرنیم/منشن\n• باز کردن یوزرنیم (یا بازکردن یوزرنیم) — غیرفعال‌کردن این قفل\n\nسطح دسترسی: مدیران مجاز.\nموقعیت در فهرست: تنظیمات ← قفل‌ها ← صفحه اول.\nامتیاز دستور: ⭐️⭐️⭐️."),
     ("خوشامدگویی و فیلتر", "مدیریت خوشامدگویی اعضای تازه‌وارد:\n• خوشامدگویی فعال — روشن‌کردن پیام ورود\n• خوشامدگویی غیرفعال — خاموش‌کردن پیام ورود\n• تنظیم خوشامدگویی متن شما — ذخیره پیام متنی؛ برای چند متن تصادفی، هر متن را در یک خط جداگانه بنویس یا با || جدا کن.\n• تنظیم خوشامدگویی با ریپلای به رسانه و نوشتن کپشن — ذخیره رسانه و کپشن آن\n• حذف خوشامدگویی — پاک‌کردن متن و رسانه ذخیره‌شده\n\nمتغیرها: {groupname} نام گروه، {firstname} نام، {lastname} نام خانوادگی، {username} یوزرنیم، {grouprules} توضیحات/قوانین گروه، {grouplink} لینک گروه، {userid} شناسه عضو و {time} زمان.\nموقعیت در فهرست: مدیریت ← صفحه آخر؛ موقعیت در پاکسازی: صفحه دوم.\n\nساخت پاسخ خودکار:\nفیلتر کلمه | پاسخ\nمثال: فیلتر سلام | سلام، خوش اومدی!\nبرای دیدن فیلترها «فیلترها» و برای حذف «حذف فیلتر کلمه» را بفرست."),
     ("امنیت و تحلیل", "در پنل امنیت، دکمه‌های ضداسپم، ضدسیل، قفل لینک و قفل فوروارد را روشن یا خاموش کن؛ وضعیت روی خود دکمه دیده می‌شود.\n\nبرای تحلیل موضوعات پیام، روی پیام عضو پاسخ بده و «تحلیل پیام» را بفرست. این قابلیت فقط الگوهای قابل مشاهده را بررسی می‌کند و شخصیت یا هویت واقعی افراد را تشخیص نمی‌دهد.")
@@ -801,6 +803,28 @@ async def panel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.effective_message.reply_text(panel_header("پنل مدیریت PULSE", update, "بخش موردنظر را انتخاب کن."), reply_markup=main_keyboard(bool(update.effective_user and is_owner(update.effective_user.id))), parse_mode="HTML")
 async def settings_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if await require_admin(update, context): await show_panel(update, context, "settings")
+
+async def link_lock_enable_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Enable the link lock using its default delete-message action."""
+    if not await require_admin(update, context):
+        return
+    chat = update.effective_chat
+    if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+        return
+    set_lock_action(chat.id, "link", 1)
+    await update.effective_message.reply_text("قفل لینک فعال شد.")
+
+
+async def link_lock_disable_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Disable the link lock without changing other lock settings."""
+    if not await require_admin(update, context):
+        return
+    chat = update.effective_chat
+    if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+        return
+    set_lock_action(chat.id, "link", 0)
+    await update.effective_message.reply_text("قفل لینک غیرفعال شد.")
+
 
 async def username_lock_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Open the database-backed Persian content-lock panel at its first page."""
@@ -2378,6 +2402,7 @@ async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE)
         "support": support_command, "warn": warn_command, "clearwarn": clearwarn_command, "mute": mute_command,
         "welcome_enable": welcome_enable_command, "welcome_disable": welcome_disable_command,
         "welcome_set": welcome_set_command, "welcome_delete": welcome_delete_command,
+        "link_enable": link_lock_enable_command, "link_disable": link_lock_disable_command,
         "username_enable": username_lock_enable_command, "username_disable": username_lock_disable_command,
         "unmute": unmute_command, "ban": ban_command, "unban": unban_command,
         "kick": kick_command, "list_mutes": list_mutes_command, "clear_mutes": clear_mutes_command,
@@ -2423,6 +2448,7 @@ def register_handlers(application: Application) -> None:
     handlers = [
         ("start", start), ("help", help_command), ("ping", ping), ("id", show_id), ("install", install_command), ("nickname", nickname_command),
         ("panel", panel), ("settings", settings_command), ("username", username_lock_command),
+        ("link_enable", link_lock_enable_command), ("link_disable", link_lock_disable_command),
         ("username_enable", username_lock_enable_command), ("username_disable", username_lock_disable_command), ("security", security_command),
         ("admins", admins_command), ("permissions", permissions_command),
         ("owner", owner_command), ("support", support_command), ("warn", warn_command),
