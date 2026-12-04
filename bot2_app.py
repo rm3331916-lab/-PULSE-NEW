@@ -1603,6 +1603,82 @@ def warning_settings(chat_id: int) -> tuple[int,str,int]:
     return max(3,min(10,int(row.get("warning_limit",3) or 3))), (row.get("warning_action") if row.get("warning_action") in ("kick","mute") else "kick"), max(1,min(14400,int(row.get("warning_mute_minutes",60) or 60)))
 
 
+async def register_warning(chat_id: int, user, bot) -> tuple[int, bool, str]:
+    """Record a warning and apply the configured action when the threshold is reached."""
+    limit, action, minutes = warning_settings(chat_id)
+    with db() as c:
+        c.execute(
+            "INSERT INTO warnings(chat_id,user_id,count) VALUES(?,?,1) "
+            "ON CONFLICT(chat_id,user_id) DO UPDATE SET count=count+1",
+            (chat_id, user.id),
+        )
+        row = c.execute(
+            "SELECT count FROM warnings WHERE chat_id=? AND user_id=?",
+            (chat_id, user.id),
+        ).fetchone()
+        c.commit()
+    count = int(row["count"]) if row else 1
+    if count < limit:
+        return count, False, action
+
+    try:
+        if action == "mute":
+            until = datetime.now(timezone.utc) + timedelta(minutes=minutes)
+            await bot.restrict_chat_member(
+                chat_id,
+                user.id,
+                permissions=ChatPermissions(
+                    can_send_messages=False,
+                    can_send_audios=False,
+                    can_send_documents=False,
+                    can_send_photos=False,
+                    can_send_videos=False,
+                    can_send_video_notes=False,
+                    can_send_voice_notes=False,
+                    can_send_polls=False,
+                    can_send_other_messages=False,
+                    can_add_web_page_previews=False,
+                ),
+                until_date=until,
+            )
+            record_moderation(chat_id, user, "mute", until)
+        else:
+            await bot.ban_chat_member(chat_id, user.id)
+            await bot.unban_chat_member(chat_id, user.id, only_if_banned=True)
+        return count, True, action
+    except TelegramError as exc:
+        LOG.warning("Warning threshold action failed for user %s in group %s: %s", user.id, chat_id, exc)
+        return count, False, action
+
+
+async def warn_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    target = await target_or_silent(update, context, protect_group_admins=True)
+    if not target:
+        return
+    count, completed, action = await register_warning(
+        update.effective_chat.id, target, context.bot
+    )
+    limit, _, minutes = warning_settings(update.effective_chat.id)
+    if completed and action == "mute":
+        message = (
+            f"{target_mention(target)} به حد اخطار رسید و برای "
+            f"{persian_digits(minutes)} دقیقه سکوت شد."
+        )
+    elif completed:
+        message = f"{target_mention(target)} به حد اخطار رسید و از گروه اخراج شد."
+    elif count >= limit:
+        message = (
+            f"اخطار {target_mention(target)} ثبت شد ({persian_digits(count)}). "
+            "اقدام خودکار انجام نشد؛ دسترسی ربات را بررسی کنید."
+        )
+    else:
+        message = (
+            f"به {target_mention(target)} اخطار داده شد. "
+            f"تعداد: {persian_digits(count)} از {persian_digits(limit)}."
+        )
+    await update.effective_message.reply_text(message, parse_mode="HTML")
+
+
 async def warning_config_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not await require_admin(update,context): return
     args=[normalize_user_id_digits(x).casefold() for x in (context.args or [])]
