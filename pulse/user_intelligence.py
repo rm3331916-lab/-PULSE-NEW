@@ -117,7 +117,8 @@ def _risk(row: sqlite3.Row) -> tuple[int, list[str]]:
     if promos >= 3:
         score += 25
         reasons.append("تکرار عبارت‌های تبلیغاتی")
-    if total >= 8 and int(row["today_count"]) >= 8:
+    today_count = int(row["today_count"]) if row["today_date"] == _today() else 0
+    if total >= 8 and today_count >= 8:
         score += 10
         reasons.append("فعالیت پرتعداد در بازه امروز")
     return min(score, 100), reasons
@@ -275,6 +276,10 @@ async def member_report(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
             "SELECT * FROM ui_member_stats WHERE chat_id=? AND user_id=?",
             (chat.id, target_id),
         ).fetchone()
+        added = conn.execute(
+            "SELECT COUNT(*) AS n FROM invited_members WHERE chat_id=? AND inviter_id=?",
+            (chat.id, target_id),
+        ).fetchone()["n"]
         rank = conn.execute(
             "SELECT COUNT(*)+1 AS rank FROM ui_member_stats "
             "WHERE chat_id=? AND message_count>(SELECT COALESCE(message_count,0) "
@@ -302,11 +307,12 @@ async def member_report(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     await message.reply_text(
         f"پرونده عضو\nنام: {name}\nشناسه: {target_id}\nنام کاربری: {username}"
         f"\nنوع حساب: {bot_label}\nنقش گروه: {role_fa}"
-        f"\nپیام‌های امروز: {row['today_count']}\nکل پیام‌ها: {row['message_count']}"
+        f"\nپیام‌های امروز: {row['today_count'] if row['today_date'] == _today() else 0}\nکل پیام‌ها: {row['message_count']}"
         f"\nرتبه فعالیت: {rank}\nپیام‌های دارای پیوند: {row['link_count']}"
         f"\nتکرار متن یکسان: {row['repeat_count']}\nاستفاده از ایموجی: {row['emoji_count']}"
         f"\nحروف فارسی ثبت‌شده: {row['persian_chars']}\nحروف لاتین ثبت‌شده: {row['latin_chars']}"
         f"\nمیانگین طول پیام: {int(row['text_chars'] / max(row['message_count'], 1))} نویسه"
+        f"\nتعداد اعضای اضافه‌شده: {added}"
         f"\nنشانه‌های تبلیغاتی: {row['promo_signals']}"
         f"\nامتیاز نشانه‌های ریسک: {score}/100 ({risk_label})"
         f"\nدلایل قابل مشاهده: {reasons_text}"
@@ -324,9 +330,10 @@ async def active_members(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         return
     with _connect() as conn:
         rows = conn.execute(
-            "SELECT full_name,message_count,today_count FROM ui_member_stats "
-            "WHERE chat_id=? ORDER BY today_count DESC,message_count DESC LIMIT 20",
-            (chat.id,),
+            "SELECT full_name,message_count,CASE WHEN today_date=? THEN today_count ELSE 0 END AS today_count "
+            "FROM ui_member_stats WHERE chat_id=? "
+            "ORDER BY today_count DESC,message_count DESC LIMIT 20",
+            (_today(), chat.id),
         ).fetchall()
     if not rows:
         await message.reply_text("هنوز آمار فعالیتی ثبت نشده است.")
@@ -344,8 +351,9 @@ async def member_statistics(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     with _connect() as conn:
         row = conn.execute(
             "SELECT COUNT(*) AS members,COALESCE(SUM(message_count),0) AS messages,"
-            "COALESCE(SUM(today_count),0) AS today FROM ui_member_stats WHERE chat_id=?",
-            (chat.id,),
+            "COALESCE(SUM(CASE WHEN today_date=? THEN today_count ELSE 0 END),0) AS today "
+            "FROM ui_member_stats WHERE chat_id=?",
+            (_today(), chat.id),
         ).fetchone()
     await message.reply_text(
         f"آمار اعضا\nاعضای ثبت‌شده: {row['members']}\n"
