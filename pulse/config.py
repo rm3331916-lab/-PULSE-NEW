@@ -12,9 +12,17 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> "Settings":
-        token = os.getenv("BOT_TOKEN", "").strip()
+        # PULSE-GUARD uses its own explicit variable name. Keep BOT_TOKEN as
+        # a compatibility fallback so existing deployments can migrate safely.
+        token = (
+            os.getenv("PULSE_GUARD_TOKEN", "").strip()
+            or os.getenv("BOT_TOKEN", "").strip()
+        )
         if not token:
-            raise RuntimeError("BOT_TOKEN environment variable is required")
+            raise RuntimeError(
+                "PULSE_GUARD_TOKEN environment variable is required "
+                "(BOT_TOKEN is accepted as a compatibility fallback)"
+            )
         raw_owner = os.getenv("OWNER_ID", "").strip()
         return cls(
             bot_token=token,
