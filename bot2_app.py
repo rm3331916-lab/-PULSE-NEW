@@ -56,6 +56,10 @@ PERSIAN_COMMAND_ALIASES = {
     "شروع": "start", "راهنما": "help", "پنل": "panel", "نصب": "install", "لقب ربات": "nickname",
     "تنظیمات": "settings", "امنیت": "security", "مدیران": "admins",
     "دسترسی": "permissions", "مالک": "owner", "پشتیبانی": "support",
+    "پاکسازی لیست سکوت": "clear_mutes", "لیست سکوت": "list_mutes",
+    "پاکسازی لیست بن": "clear_bans", "لیست بن": "list_bans",
+    "پاکسازی لیست اخطار": "clear_warnings", "لیست اخطار": "list_warnings",
+    "تعداد اخطار": "warning_config",
     "اخطار": "warn", "سکوت": "mute", "رفع سکوت": "unmute",
     "بن": "ban", "مسدود": "ban", "مسدودسازی": "ban", "رفع مسدودی": "unban", "سیک": "kick", "اخراج": "kick",
     "خوشامدگویی": "welcome", "فیلتر": "filter", "فیلترها": "filters",
@@ -281,6 +285,13 @@ def init_db() -> None:
             count INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY(chat_id,user_id)
         );
+        CREATE TABLE IF NOT EXISTS moderation_records(
+            chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
+            kind TEXT NOT NULL, until_at TEXT,
+            username TEXT, full_name TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY(chat_id,user_id,kind)
+        );
         CREATE TABLE IF NOT EXISTS seen_members(
             chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
             username TEXT, full_name TEXT NOT NULL DEFAULT '',
@@ -321,6 +332,15 @@ def init_db() -> None:
             c.execute("ALTER TABLE group_settings ADD COLUMN bot_nickname TEXT NOT NULL DEFAULT ''")
         except sqlite3.OperationalError:
             pass
+        for field, default in (("warning_limit", 3), ("warning_action", "kick"), ("warning_mute_minutes", 60)):
+            try:
+                sql_type = "TEXT" if isinstance(default, str) else "INTEGER"
+                if isinstance(default, str):
+                    c.execute(f"ALTER TABLE group_settings ADD COLUMN {field} {sql_type} NOT NULL DEFAULT '{default}'")
+                else:
+                    c.execute(f"ALTER TABLE group_settings ADD COLUMN {field} {sql_type} NOT NULL DEFAULT {default}")
+            except sqlite3.OperationalError:
+                pass
         for field, default in (("ai_moderation", 1), ("auto_kick_bots", 1)):
             try:
                 c.execute(f"ALTER TABLE group_settings ADD COLUMN {field} INTEGER NOT NULL DEFAULT {1 if field == 'lock_link_action' or field == 'lock_username_action' else 0}")
@@ -543,7 +563,10 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 HELP_PAGES = [
     ("شروع و راه‌اندازی", "ربات را به گروه اضافه کن و از بخش مدیران تلگرام، آن را مدیر کن. برای حذف پیام‌ها و محدودکردن اعضا، مجوزهای مربوط را فعال کن.\n\nبعد از نصب، در گروه «پنل» را بفرست و بخش موردنظرت را با دکمه‌ها باز کن. همه دستورهای قابل استفاده برای اعضا به‌صورت عبارت فارسی هستند."),
-    ("مدیریت اعضا و شناسایی", "برای اخطار، سکوت، رفع سکوت، مسدودسازی یا اخراج، روی پیام همان عضو پاسخ بده و عبارت فارسی مربوط را بفرست.\n\nنمونه‌ها:\n• اخطار — ثبت اخطار\n• سکوت ۱۰ — محدودیت ۱۰ دقیقه‌ای\n• رفع سکوت — برداشتن محدودیت\n• بن — مسدودسازی\n• اخراج — اخراج عضو\n• رفع مسدودی ۱۲۳۴۵۶ — رفع مسدودی با شناسه\n\nبرای پرونده و بررسی عضو، روی پیام او پاسخ بده و «پرونده عضو» یا «بررسی عضو» را بفرست. همچنین «آمار اعضا» و «اعضای فعال» گزارش گروه را نمایش می‌دهند."),
+    ("مدیریت اعضا | سکوت", "برای سکوت عضو، روی پیام او پاسخ بده و دستور را بفرست؛ یا شناسه عددی / یوزرنیم ثبت‌شده را وارد کن.\n\nدستورها:\n• سکوت ۱۰ — سکوت برای ۱۰ دقیقه\n• سکوت ۲ ساعت — سکوت برای ۲ ساعت\n• سکوت ۱ تا ۱۰ ساعت — سکوت ساعتی\n• رفع سکوت — با ریپلای یا شناسه عضو\n• لیست سکوت — نمایش افراد سکوت‌شده و مدت باقی‌مانده\n• پاکسازی لیست سکوت — رفع سکوت همه افراد ثبت‌شده در فهرست\n\nنام هر عضو به پروفایل تلگرامش پیوند دارد. فهرست شامل محدودیت‌هایی است که ربات ثبت کرده یا از اعضای شناخته‌شده گروه توانسته تشخیص دهد."),
+    ("مدیریت اعضا | بن و اخراج", "دستورها:\n• بن — مسدودکردن دائمی عضو (با ریپلای یا شناسه)\n• مسدود — همان دستور بن\n• سیک — اخراج عضو بدون نگه‌داشتن مسدودی\n• اخراج — همان دستور سیک\n• رفع مسدودی — با شناسه یا یوزرنیم ثبت‌شده\n• لیست بن — نمایش افراد بن‌شده و وضعیت ثبت‌شده\n• پاکسازی لیست بن — رفع بن همه افراد ثبت‌شده در فهرست\n\nدر فهرست، نام عضو قابل انتخاب است و در صورت نبود یوزرنیم، نام و شناسه تلگرام نمایش داده می‌شود. سوابق قبلی فقط تا جایی قابل بازیابی‌اند که تلگرام و اطلاعات اعضای شناخته‌شده گروه اجازه بدهند."),
+    ("مدیریت اعضا | اخطار", "دستورها:\n• اخطار — ثبت یک اخطار برای عضو (با ریپلای یا شناسه)\n• لیست اخطار — نمایش افراد و تعداد اخطارها\n• پاکسازی لیست اخطار — صفرکردن اخطارهای ثبت‌شده گروه\n• حذف اخطار — پاک‌کردن اخطارهای یک عضو\n• تعداد اخطار ۳ تا ۱۰ — تعیین حد اخطار\n• تعداد اخطار ۵ اخراج — با رسیدن به حد، عضو اخراج می‌شود\n• تعداد اخطار ۵ سکوت ۶۰ — با رسیدن به حد، عضو ۶۰ دقیقه سکوت می‌شود\n\nحالت پیش‌فرض، اخراج پس از ۳ اخطار است. حد مجاز از ۳ تا ۱۰ است. بعد از اجرای موفق اقدام نهایی، شمارش اخطارهای آن عضو از نو آغاز می‌شود."),
+    ("مدیریت اعضا | شناسایی", "برای پرونده و بررسی عضو، روی پیام او پاسخ بده و «پرونده عضو» یا «بررسی عضو» را بفرست. همچنین «آمار اعضا» و «اعضای فعال» گزارش گروه را نمایش می‌دهند."),
     ("خوشامدگویی و فیلتر", "برای تنظیم خوشامدگویی، عبارت «خوشامدگویی» را همراه گزینه موردنظر بفرست.\n\nساخت پاسخ خودکار:\nفیلتر کلمه | پاسخ\nمثال: فیلتر سلام | سلام، خوش اومدی!\nبرای دیدن فیلترها «فیلترها» و برای حذف «حذف فیلتر کلمه» را بفرست."),
     ("امنیت و تحلیل", "در پنل امنیت، دکمه‌های ضداسپم، ضدسیل، قفل لینک و قفل فوروارد را روشن یا خاموش کن؛ وضعیت روی خود دکمه دیده می‌شود.\n\nبرای تحلیل موضوعات پیام، روی پیام عضو پاسخ بده و «تحلیل پیام» را بفرست. این قابلیت فقط الگوهای قابل مشاهده را بررسی می‌کند و شخصیت یا هویت واقعی افراد را تشخیص نمی‌دهد.")
 ]
@@ -1461,59 +1484,140 @@ async def target_or_silent(update: Update, context: ContextTypes.DEFAULT_TYPE, p
     return target
 
 
-WARNING_LIMIT = 3
-
-
-async def register_warning(chat_id: int, user, bot) -> tuple[int, bool]:
-    """Record a warning and kick the member after the third warning."""
+def record_moderation(chat_id: int, user, kind: str, until=None) -> None:
+    until_text = until.isoformat() if hasattr(until, "isoformat") else None
     with db() as c:
-        c.execute(
-            "INSERT INTO warnings(chat_id,user_id,count) VALUES(?,?,1) "
-            "ON CONFLICT(chat_id,user_id) DO UPDATE SET count=MIN(count+1, ?)",
-            (chat_id, user.id, WARNING_LIMIT),
-        )
-        row = c.execute(
-            "SELECT count FROM warnings WHERE chat_id=? AND user_id=?",
-            (chat_id, user.id),
-        ).fetchone()
-        count = int(row["count"] if row else 1)
+        c.execute("INSERT INTO moderation_records(chat_id,user_id,kind,until_at,username,full_name,updated_at) VALUES(?,?,?,?,?,?,CURRENT_TIMESTAMP) ON CONFLICT(chat_id,user_id,kind) DO UPDATE SET until_at=excluded.until_at,username=excluded.username,full_name=excluded.full_name,updated_at=CURRENT_TIMESTAMP", (chat_id,user.id,kind,until_text,getattr(user,"username",None),getattr(user,"full_name","") or ""))
         c.commit()
 
-    if count < WARNING_LIMIT:
-        return count, False
 
-    try:
-        # A temporary ban followed by unban removes the member without a permanent ban.
-        await bot.ban_chat_member(chat_id, user.id)
-        await bot.unban_chat_member(chat_id, user.id, only_if_banned=True)
-    except TelegramError as exc:
-        LOG.warning("Automatic kick after warnings failed for user %s in %s: %s", user.id, chat_id, exc)
-        return count, False
-
-    # Start a fresh warning cycle after a successful kick.
+def forget_moderation(chat_id: int, user_id: int, kind: str) -> None:
     with db() as c:
-        c.execute("DELETE FROM warnings WHERE chat_id=? AND user_id=?", (chat_id, user.id))
+        c.execute("DELETE FROM moderation_records WHERE chat_id=? AND user_id=? AND kind=?", (chat_id,user_id,kind))
         c.commit()
-    return count, True
 
 
-async def warn_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    target = await target_or_silent(update, context, protect_group_admins=True)
-    if not target: return
-    count, kicked = await register_warning(update.effective_chat.id, target, context.bot)
-    if kicked:
-        response = (
-            f"اخطار سوم برای {target_mention(target)} ثبت شد و کاربر به‌صورت خودکار از گروه اخراج شد. "
-            "شمارش اخطارهای بعدی از صفر شروع می‌شود."
-        )
-    elif count >= WARNING_LIMIT:
-        response = (
-            f"اخطار برای {target_mention(target)} ثبت شد. تعداد: {count}؛ "
-            "اما اخراج خودکار انجام نشد. دسترسی ربات به اخراج اعضا را بررسی کن."
-        )
-    else:
-        response = f"اخطار برای {target_mention(target)} ثبت شد. تعداد: {count} از {WARNING_LIMIT}"
-    await update.effective_message.reply_text(response, parse_mode="HTML")
+async def known_moderation_members(chat_id: int, context, kind: str) -> list[dict]:
+    with db() as c:
+        rows=c.execute("SELECT user_id,username,full_name,until_at FROM moderation_records WHERE chat_id=? AND kind=?",(chat_id,kind)).fetchall()
+        seen=c.execute("SELECT user_id,username,full_name FROM seen_members WHERE chat_id=?",(chat_id,)).fetchall()
+    found={int(r["user_id"]):dict(r) for r in rows}
+    for member in seen:
+        uid=int(member["user_id"])
+        try:
+            status=await context.bot.get_chat_member(chat_id,uid)
+            if kind=="ban" and status.status==ChatMemberStatus.KICKED:
+                found[uid]={"user_id":uid,"username":member["username"],"full_name":member["full_name"],"until_at":None}
+            elif kind=="mute" and status.status==ChatMemberStatus.RESTRICTED and not getattr(status,"can_send_messages",True):
+                found[uid]={"user_id":uid,"username":member["username"],"full_name":member["full_name"],"until_at":getattr(status,"until_date",None)}
+        except TelegramError:
+            continue
+    return list(found.values())
+
+
+def moderation_member_link(row: dict) -> str:
+    name=html.escape((row.get("full_name") or "").strip() or ("@"+row["username"] if row.get("username") else str(row["user_id"])))
+    if row.get("username"): name += " (@" + html.escape(row["username"]) + ")"
+    return f'<a href="tg://user?id={int(row["user_id"])}">{name}</a> <code>{int(row["user_id"])}</code>'
+
+
+async def moderation_list_command(update: Update, context: ContextTypes.DEFAULT_TYPE, kind: str) -> None:
+    if not await require_admin(update,context): return
+    rows=await known_moderation_members(update.effective_chat.id,context,kind)
+    title="افراد سکوت‌شده" if kind=="mute" else "افراد بن‌شده"
+    if not rows:
+        await update.effective_message.reply_text(title+": فهرستی ثبت یا شناسایی نشد.")
+        return
+    now=datetime.now(timezone.utc); lines=[]
+    for i,row in enumerate(rows[:80],1):
+        extra=" | بن ثبت‌شده"
+        until=row.get("until_at")
+        if kind=="mute":
+            if isinstance(until,str):
+                try: until=datetime.fromisoformat(until)
+                except ValueError: until=None
+            if until and getattr(until,"tzinfo",None) is None: until=until.replace(tzinfo=timezone.utc)
+            extra=f" | باقی‌مانده: {persian_digits(max(0,int((until-now).total_seconds()//60)))} دقیقه" if until else " | مدت نامشخص"
+        lines.append(f"{persian_digits(i)}. {moderation_member_link(row)}{extra}")
+    await update.effective_message.reply_text(title+":\n"+"\n".join(lines)+f"\n\nتعداد: {persian_digits(len(rows))}",parse_mode="HTML",disable_web_page_preview=True)
+
+
+async def clear_moderation_list(update: Update, context: ContextTypes.DEFAULT_TYPE, kind: str) -> None:
+    if not await require_admin(update,context): return
+    chat_id=update.effective_chat.id; rows=await known_moderation_members(chat_id,context,kind)
+    success=failed=0
+    for row in rows:
+        uid=int(row["user_id"])
+        try:
+            member=await context.bot.get_chat_member(chat_id,uid)
+            if member.status in (ChatMemberStatus.ADMINISTRATOR,"creator"):
+                failed+=1; continue
+            if kind=="mute":
+                await context.bot.restrict_chat_member(chat_id,uid,permissions=ChatPermissions(can_send_messages=True,can_send_audios=True,can_send_documents=True,can_send_photos=True,can_send_videos=True,can_send_video_notes=True,can_send_voice_notes=True,can_send_polls=True,can_send_other_messages=True,can_add_web_page_previews=True))
+            else:
+                await context.bot.unban_chat_member(chat_id,uid,only_if_banned=True)
+            forget_moderation(chat_id,uid,kind); success+=1
+        except TelegramError as exc:
+            LOG.warning("Bulk %s clear failed for %s in %s: %s",kind,uid,chat_id,exc); failed+=1
+    await update.effective_message.reply_text(f"پاکسازی فهرست {'سکوت' if kind=='mute' else 'بن'} انجام شد.\nموفق: {persian_digits(success)} | ناموفق/غیرقابل‌دسترسی: {persian_digits(failed)}")
+
+
+async def list_mutes_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await moderation_list_command(update,context,"mute")
+async def list_bans_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await moderation_list_command(update,context,"ban")
+async def clear_mutes_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await clear_moderation_list(update,context,"mute")
+async def clear_bans_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await clear_moderation_list(update,context,"ban")
+
+
+async def list_warnings_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await require_admin(update,context): return
+    with db() as c:
+        rows=c.execute("SELECT w.user_id,w.count,s.username,s.full_name FROM warnings w LEFT JOIN seen_members s ON s.chat_id=w.chat_id AND s.user_id=w.user_id WHERE w.chat_id=? AND w.count>0 ORDER BY w.count DESC,w.user_id LIMIT 80",(update.effective_chat.id,)).fetchall()
+    if not rows:
+        await update.effective_message.reply_text("فهرست اخطارها خالی است."); return
+    lines=[f"{persian_digits(i)}. {moderation_member_link(dict(row))} | اخطار: {persian_digits(row['count'])}" for i,row in enumerate(rows,1)]
+    await update.effective_message.reply_text("فهرست اخطارها:\n"+"\n".join(lines),parse_mode="HTML",disable_web_page_preview=True)
+
+
+async def clear_warnings_list_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await require_admin(update,context): return
+    with db() as c:
+        cur=c.execute("DELETE FROM warnings WHERE chat_id=?",(update.effective_chat.id,)); c.commit()
+    await update.effective_message.reply_text(f"اخطارهای ثبت‌شده پاک شد: {persian_digits(cur.rowcount)} مورد.")
+
+
+def warning_settings(chat_id: int) -> tuple[int,str,int]:
+    row=settings(chat_id)
+    return max(3,min(10,int(row.get("warning_limit",3) or 3))), (row.get("warning_action") if row.get("warning_action") in ("kick","mute") else "kick"), max(1,min(14400,int(row.get("warning_mute_minutes",60) or 60)))
+
+
+async def warning_config_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await require_admin(update,context): return
+    args=[normalize_user_id_digits(x).casefold() for x in (context.args or [])]
+    if not args:
+        limit,action,minutes=warning_settings(update.effective_chat.id)
+        await update.effective_message.reply_text(f"تنظیم فعلی: {persian_digits(limit)} اخطار | اقدام: {'اخراج' if action=='kick' else 'سکوت '+persian_digits(minutes)+' دقیقه'}\nنمونه: تعداد اخطار ۵ اخراج یا تعداد اخطار ۵ سکوت ۶۰"); return
+    try: limit=int(args[0])
+    except ValueError:
+        await update.effective_message.reply_text("فرمت: تعداد اخطار ۳ تا ۱۰ [اخراج|سکوت دقیقه]"); return
+    if not 3<=limit<=10:
+        await update.effective_message.reply_text("تعداد اخطار باید بین ۳ تا ۱۰ باشد."); return
+    action="kick"; minutes=60
+    if len(args)>1:
+        if args[1] in ("سکوت","mute"):
+            action="mute"
+            if len(args)>2:
+                try: minutes=max(1,min(14400,int(args[2])))
+                except ValueError:
+                    await update.effective_message.reply_text("مدت سکوت را به دقیقه وارد کن؛ نمونه: تعداد اخطار ۵ سکوت ۶۰"); return
+        elif args[1] not in ("اخراج","kick"):
+            await update.effective_message.reply_text("اقدام باید «اخراج» یا «سکوت» باشد."); return
+    with db() as c:
+        c.execute("UPDATE group_settings SET warning_limit=?,warning_action=?,warning_mute_minutes=?,updated_at=CURRENT_TIMESTAMP WHERE chat_id=?",(limit,action,minutes,update.effective_chat.id)); c.commit()
+    await update.effective_message.reply_text(f"تنظیم اخطار ذخیره شد: {persian_digits(limit)} اخطار | {'اخراج' if action=='kick' else 'سکوت '+persian_digits(minutes)+' دقیقه'}.")
 
 
 async def clearwarn_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1556,6 +1660,7 @@ async def mute_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             ),
             until_date=until,
         )
+        record_moderation(update.effective_chat.id,target,"mute",until)
         await update.effective_message.reply_text(
             f"کاربر {target_mention(target)} برای {duration_label} سکوت شد.",
             parse_mode="HTML",
@@ -1573,6 +1678,7 @@ async def unmute_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             permissions=ChatPermissions(can_send_messages=True,can_send_audios=True,can_send_documents=True,
                 can_send_photos=True,can_send_videos=True,can_send_video_notes=True,can_send_voice_notes=True,
                 can_send_polls=True,can_send_other_messages=True,can_add_web_page_previews=True))
+        forget_moderation(update.effective_chat.id,target.id,"mute")
         await update.effective_message.reply_text(f"محدودیت {target_mention(target)} برداشته شد.",parse_mode="HTML")
     except TelegramError:
         await update.effective_message.reply_text("رفع محدودیت انجام نشد.")
@@ -1583,6 +1689,7 @@ async def ban_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     if not target: return
     try:
         await context.bot.ban_chat_member(update.effective_chat.id,target.id)
+        record_moderation(update.effective_chat.id,target,"ban")
         await update.effective_message.reply_text(f"کاربر {target_mention(target)} مسدود شد.",parse_mode="HTML")
     except TelegramError:
         await update.effective_message.reply_text("مسدودسازی انجام نشد.")
@@ -1596,6 +1703,7 @@ async def unban_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         return
     try:
         await context.bot.unban_chat_member(update.effective_chat.id,target.id,only_if_banned=True)
+        forget_moderation(update.effective_chat.id,target.id,"ban")
         await update.effective_message.reply_text(f"مسدودی {target_mention(target)} برداشته شد.",parse_mode="HTML")
     except TelegramError:
         await update.effective_message.reply_text("رفع مسدودی انجام نشد.")
@@ -1862,14 +1970,11 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
                 chat.id, lock_action_notice(user, reason, action), parse_mode="HTML"
             )
         elif action == 3:
-            count, kicked = await register_warning(chat.id, user, context.bot)
-            warning_text = lock_warning_text(
-                user,
-                reason,
-                count,
-                kicked=kicked,
-                kick_failed=(count >= WARNING_LIMIT and not kicked),
-            )
+            count, completed, warning_action = await register_warning(chat.id,user,context.bot)
+            if completed and warning_action == "mute":
+                warning_text = f"{target_mention(user)} به دلیل رسیدن به حد اخطار برای {persian_digits(warning_settings(chat.id)[2])} دقیقه سکوت شد."
+            else:
+                warning_text = lock_warning_text(user,reason,count,kicked=completed and warning_action=="kick",kick_failed=(count>=warning_settings(chat.id)[0] and not completed))
             await context.bot.send_message(chat.id, warning_text, parse_mode="HTML")
         elif action == 4:
             minutes = FLOOD_MUTE_MINUTES if reason == "flood" else 10
@@ -1970,7 +2075,10 @@ async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE)
         "admins": admins_command, "permissions": permissions_command, "owner": owner_command,
         "support": support_command, "warn": warn_command, "clearwarn": clearwarn_command, "mute": mute_command,
         "unmute": unmute_command, "ban": ban_command, "unban": unban_command,
-        "kick": kick_command, "welcome": welcome_command, "filter": filter_command,
+        "kick": kick_command, "list_mutes": list_mutes_command, "clear_mutes": clear_mutes_command,
+        "list_bans": list_bans_command, "clear_bans": clear_bans_command,
+        "list_warnings": list_warnings_command, "clear_warnings": clear_warnings_list_command,
+        "warning_config": warning_config_command, "welcome": welcome_command, "filter": filter_command,
         "filters": filters_command, "unfilter": unfilter_command, "lock": lock_command,
         "report": report_command, "subscription": subscription_command,
         "member_report": member_report, "suspicious_member_check": suspicious_member_check,
