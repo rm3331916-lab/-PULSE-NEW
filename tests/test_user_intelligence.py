@@ -12,6 +12,15 @@ from pulse import user_intelligence as ui
 
 
 class UserIntelligenceTests(unittest.TestCase):
+    def test_all_new_user_intelligence_commands_are_persian_aliases(self):
+        from bot2_app import resolve_text_alias
+        self.assertEqual(resolve_text_alias("شناسایی عضو"), ("member_report", []))
+        self.assertEqual(resolve_text_alias("پرونده عضو"), ("member_report", []))
+        self.assertEqual(resolve_text_alias("بررسی عضو 42"), ("suspicious_member_check", ["42"]))
+        self.assertEqual(resolve_text_alias("آمار اعضا"), ("member_statistics", []))
+        self.assertEqual(resolve_text_alias("اعضای فعال"), ("active_members", []))
+        self.assertEqual(resolve_text_alias("تحلیل پیام"), ("member_topics", []))
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.db_path = Path(self.temp.name) / "test.sqlite3"
