@@ -1222,16 +1222,59 @@ async def target_or_silent(update: Update, context: ContextTypes.DEFAULT_TYPE, p
     return target
 
 
+WARNING_LIMIT = 3
+
+
+async def register_warning(chat_id: int, user, bot) -> tuple[int, bool]:
+    """Record a warning and kick the member after the third warning."""
+    with db() as c:
+        c.execute(
+            "INSERT INTO warnings(chat_id,user_id,count) VALUES(?,?,1) "
+            "ON CONFLICT(chat_id,user_id) DO UPDATE SET count=MIN(count+1, ?)",
+            (chat_id, user.id, WARNING_LIMIT),
+        )
+        row = c.execute(
+            "SELECT count FROM warnings WHERE chat_id=? AND user_id=?",
+            (chat_id, user.id),
+        ).fetchone()
+        count = int(row["count"] if row else 1)
+        c.commit()
+
+    if count < WARNING_LIMIT:
+        return count, False
+
+    try:
+        # A temporary ban followed by unban removes the member without a permanent ban.
+        await bot.ban_chat_member(chat_id, user.id)
+        await bot.unban_chat_member(chat_id, user.id, only_if_banned=True)
+    except TelegramError as exc:
+        LOG.warning("Automatic kick after warnings failed for user %s in %s: %s", user.id, chat_id, exc)
+        return count, False
+
+    # Start a fresh warning cycle after a successful kick.
+    with db() as c:
+        c.execute("DELETE FROM warnings WHERE chat_id=? AND user_id=?", (chat_id, user.id))
+        c.commit()
+    return count, True
+
+
 async def warn_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     target = await target_or_silent(update, context)
     if not target: return
-    with db() as c:
-        c.execute("INSERT INTO warnings(chat_id,user_id,count) VALUES(?,?,1) ON CONFLICT(chat_id,user_id) DO UPDATE SET count=count+1",
-                  (update.effective_chat.id,target.id))
-        count = c.execute("SELECT count FROM warnings WHERE chat_id=? AND user_id=?",
-                          (update.effective_chat.id,target.id)).fetchone()["count"]
-        c.commit()
-    await update.effective_message.reply_text(f"اخطار برای {target_mention(target)} ثبت شد. تعداد: {count}", parse_mode="HTML")
+    count, kicked = await register_warning(update.effective_chat.id, target, context.bot)
+    if kicked:
+        response = (
+            f"اخطار سوم برای {target_mention(target)} ثبت شد و کاربر به‌صورت خودکار از گروه اخراج شد. "
+            "شمارش اخطارهای بعدی از صفر شروع می‌شود."
+        )
+    elif count >= WARNING_LIMIT:
+        response = (
+            f"اخطار برای {target_mention(target)} ثبت شد. تعداد: {count}؛ "
+            "اما اخراج خودکار انجام نشد. دسترسی ربات به اخراج اعضا را بررسی کن."
+        )
+    else:
+        response = f"اخطار برای {target_mention(target)} ثبت شد. تعداد: {count} از {WARNING_LIMIT}"
+    await update.effective_message.reply_text(response, parse_mode="HTML")
 
 
 async def clearwarn_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1509,12 +1552,20 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
         if action == 2:
             await context.bot.ban_chat_member(chat.id, user.id)
         elif action == 3:
-            with db() as c:
-                c.execute("INSERT INTO warnings(chat_id,user_id,count) VALUES(?,?,1) "
-                          "ON CONFLICT(chat_id,user_id) DO UPDATE SET count=count+1", (chat.id, user.id))
-                row = c.execute("SELECT count FROM warnings WHERE chat_id=? AND user_id=?", (chat.id, user.id)).fetchone()
-                c.commit()
-            await context.bot.send_message(chat.id, f"برای {html.escape(user.full_name or 'کاربر')} اخطار ثبت شد. تعداد: {row['count']}", parse_mode="HTML")
+            count, kicked = await register_warning(chat.id, user, context.bot)
+            if kicked:
+                warning_text = (
+                    f"اخطار سوم برای {target_mention(user)} ثبت شد و کاربر به‌صورت خودکار از گروه اخراج شد. "
+                    "شمارش اخطارهای بعدی از صفر شروع می‌شود."
+                )
+            elif count >= WARNING_LIMIT:
+                warning_text = (
+                    f"اخطار برای {target_mention(user)} ثبت شد. تعداد: {count}؛ "
+                    "اما اخراج خودکار انجام نشد. دسترسی ربات به اخراج اعضا را بررسی کن."
+                )
+            else:
+                warning_text = f"اخطار برای {target_mention(user)} ثبت شد. تعداد: {count} از {WARNING_LIMIT}"
+            await context.bot.send_message(chat.id, warning_text, parse_mode="HTML")
         elif action == 4:
             minutes = FLOOD_MUTE_MINUTES if reason == "flood" else 10
             until = datetime.now(timezone.utc) + timedelta(minutes=minutes)
