@@ -1343,7 +1343,12 @@ def lock_warning_text(user, reason: str, count: int, kicked: bool = False, kick_
         label = LOCK_REASON_LABELS.get(reason, "گروه")
         message = f"{target_mention(user)} به دلیل قفل {label} اخطار گرفت. تعداد اخطار: {persian_digits(count)}."
     if kicked:
-        return message + " به دلیل دریافت سه اخطار از گروه اخراج شد."
+        limit = warning_settings_for_notice = 3
+        try:
+            limit = warning_settings(user_chat_id_for_warning_notice)[0]
+        except Exception:
+            pass
+        return message + f" به دلیل دریافت {persian_digits(limit)} اخطار از گروه اخراج شد."
     if kick_failed:
         return message + " اما اخراج از گروه انجام نشد؛ دسترسی ربات به اخراج اعضا را بررسی کنید."
     return message
@@ -1501,7 +1506,16 @@ async def known_moderation_members(chat_id: int, context, kind: str) -> list[dic
     with db() as c:
         rows=c.execute("SELECT user_id,username,full_name,until_at FROM moderation_records WHERE chat_id=? AND kind=?",(chat_id,kind)).fetchall()
         seen=c.execute("SELECT user_id,username,full_name FROM seen_members WHERE chat_id=?",(chat_id,)).fetchall()
-    found={int(r["user_id"]):dict(r) for r in rows}
+    found={}
+    for r in rows:
+        uid=int(r["user_id"])
+        try:
+            current=await context.bot.get_chat_member(chat_id,uid)
+            active=(current.status==ChatMemberStatus.KICKED) if kind=="ban" else (current.status==ChatMemberStatus.RESTRICTED and not getattr(current,"can_send_messages",True))
+            if active: found[uid]=dict(r)
+            else: forget_moderation(chat_id,uid,kind)
+        except TelegramError:
+            found[uid]=dict(r)
     for member in seen:
         uid=int(member["user_id"])
         try:
@@ -1605,7 +1619,8 @@ async def warning_config_command(update: Update, context: ContextTypes.DEFAULT_T
         await update.effective_message.reply_text("فرمت: تعداد اخطار ۳ تا ۱۰ [اخراج|سکوت دقیقه]"); return
     if not 3<=limit<=10:
         await update.effective_message.reply_text("تعداد اخطار باید بین ۳ تا ۱۰ باشد."); return
-    action="kick"; minutes=60
+    _, current_action, current_minutes = warning_settings(update.effective_chat.id)
+    action=current_action; minutes=current_minutes
     if len(args)>1:
         if args[1] in ("سکوت","mute"):
             action="mute"
