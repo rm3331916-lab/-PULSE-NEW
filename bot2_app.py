@@ -265,7 +265,7 @@ def init_db() -> None:
 def ensure_group(chat_id: int, title: str = "") -> None:
     with db() as c:
         c.execute(
-            "INSERT INTO group_settings(chat_id,title) VALUES(?,?) "
+            "INSERT INTO group_settings(chat_id,title,lock_links) VALUES(?,?,1) "
             "ON CONFLICT(chat_id) DO UPDATE SET title=excluded.title",
             (chat_id, title),
         )
