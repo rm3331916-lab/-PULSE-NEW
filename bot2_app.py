@@ -1742,13 +1742,165 @@ async def admin_rights_callback(update: Update, context: ContextTypes.DEFAULT_TY
                 c.execute("INSERT INTO bot_managed_admins(chat_id,user_id,username,full_name,rights_json,added_by) VALUES(?,?,?,?,?,?) "
                           "ON CONFLICT(chat_id,user_id) DO UPDATE SET username=excluded.username,full_name=excluded.full_name,rights_json=excluded.rights_json,added_by=excluded.added_by,updated_at=CURRENT_TIMESTAMP",
                           (chat.id,target_id,target.user.username,target.user.full_name,json.dumps(kwargs),q.from_user.id))
+                c.execute("INSERT OR IGNORE INTO bot_admin_permissions(chat_id,user_id,permissions_json,updated_by) VALUES(?,?,?,?)",
+                          (chat.id,target_id,json.dumps({key:False for key,_ in BOT_PERMISSION_SECTIONS}),q.from_user.id))
                 c.execute("DELETE FROM pending_admin_changes WHERE chat_id=? AND user_id=?",(chat.id,target_id)); c.commit()
-            await q.edit_message_text(f'کاربر <a href="tg://user?id={target_id}">{html.escape(target.user.full_name)}</a> مدیر شد.',parse_mode="HTML")
+            await q.edit_message_text(
+                f'کاربر <a href="tg://user?id={target_id}">{html.escape(target.user.full_name)}</a> در تلگرام مدیر شد.\n\n<b>مرحله دوم: دسترسی ربات</b>\nفقط قابلیت‌هایی را روشن کن که این مدیر اجازه استفاده از آن‌ها را دارد.',
+                reply_markup=bot_permission_keyboard(chat.id,target_id),parse_mode="HTML")
         except TelegramError as exc:
             LOG.warning("Promote admin failed: %s",exc)
             await q.answer("افزودن مدیر انجام نشد؛ دسترسی ربات یا وضعیت کاربر را بررسی کن.",show_alert=True)
         return
     await q.answer("عملیات نامعتبر است.",show_alert=True)
+
+
+
+async def admin_access_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await owner_group_check(update, context): return
+    chat=update.effective_chat
+    try:
+        admins=await context.bot.get_chat_administrators(chat.id)
+        names=[f"• {html.escape(m.user.full_name)}" for m in admins if m.status==ChatMemberStatus.ADMINISTRATOR]
+    except TelegramError:
+        names=[]
+    body=panel_header("دسترسی مدیران",update,"از این بخش می‌توانی یک دسترسی را برای تمام مدیران گروه لغو کنی.")
+    if names: body += "\n\n<b>مدیران فعلی:</b>\n" + "\n".join(names[:30])
+    await update.effective_message.reply_text(body,reply_markup=admin_access_keyboard(),parse_mode="HTML")
+
+
+async def special_member_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await owner_group_check(update, context): return
+    message=update.effective_message
+    target=message.reply_to_message.from_user if message and message.reply_to_message else None
+    if not target or target.is_bot or target.id==update.effective_user.id:
+        await message.reply_text("برای ویژه‌کردن عضو عادی، روی پیام او ریپلای کن و بنویس «ویژه»."); return
+    try: member=await context.bot.get_chat_member(update.effective_chat.id,target.id)
+    except TelegramError:
+        await message.reply_text("کاربر در گروه پیدا نشد."); return
+    if member.status in (ChatMemberStatus.ADMINISTRATOR,"creator"):
+        await message.reply_text("این قابلیت فقط برای اعضای عادی گروه است."); return
+    await message.reply_text(
+        f"مدت دسترسی ویژه برای {html.escape(target.full_name)} را انتخاب کن.\nاین دسترسی مقام ادمین تلگرام نمی‌دهد و فقط قفل‌های محتوایی را دور می‌زند.",
+        reply_markup=special_duration_keyboard(target.id),parse_mode="HTML")
+
+
+async def special_revoke_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await owner_group_check(update, context): return
+    message=update.effective_message
+    target=message.reply_to_message.from_user if message and message.reply_to_message else None
+    if not target:
+        await message.reply_text("برای لغو دسترسی ویژه، روی پیام کاربر ریپلای کن و بنویس «لغو ویژه»."); return
+    with db() as c:
+        c.execute("DELETE FROM special_members WHERE chat_id=? AND user_id=?",(update.effective_chat.id,target.id)); c.commit()
+    await message.reply_text("دسترسی ویژه این کاربر لغو شد.")
+
+
+async def admin_bot_permission_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    q=update.callback_query; chat=q.message.chat if q.message else None
+    if not chat or chat.type not in (ChatType.GROUP,ChatType.SUPERGROUP):
+        await q.answer("این بخش فقط داخل گروه است.",show_alert=True); return
+    try: actor=await context.bot.get_chat_member(chat.id,q.from_user.id)
+    except TelegramError:
+        await q.answer("بررسی مالک گروه ممکن نشد.",show_alert=True); return
+    if actor.status!="creator":
+        await q.answer("فقط صاحب گروه اجازه تغییر دسترسی‌ها را دارد.",show_alert=True); return
+    parts=q.data.split(":")
+    try: target_id=int(parts[2])
+    except (ValueError,IndexError):
+        await q.answer("درخواست نامعتبر است.",show_alert=True); return
+    try: target=await context.bot.get_chat_member(chat.id,target_id)
+    except TelegramError:
+        await q.answer("مدیر دیگر در گروه نیست.",show_alert=True); return
+    if target.status!=ChatMemberStatus.ADMINISTRATOR:
+        await q.answer("این کاربر دیگر مدیر گروه نیست.",show_alert=True); return
+    permissions=bot_permissions_for(chat.id,target_id)
+    if parts[1]=="toggle" and len(parts)==4:
+        key=parts[3]
+        if key not in {k for k,_ in BOT_PERMISSION_SECTIONS}:
+            await q.answer("دسترسی نامعتبر است.",show_alert=True); return
+        permissions[key]=not permissions.get(key,False)
+        with db() as c:
+            c.execute("INSERT INTO bot_admin_permissions(chat_id,user_id,permissions_json,updated_by) VALUES(?,?,?,?) "
+                      "ON CONFLICT(chat_id,user_id) DO UPDATE SET permissions_json=excluded.permissions_json,updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP",
+                      (chat.id,target_id,json.dumps(permissions),q.from_user.id)); c.commit()
+        await q.edit_message_reply_markup(reply_markup=bot_permission_keyboard(chat.id,target_id))
+        await q.answer("دسترسی تغییر کرد."); return
+    if parts[1]=="close":
+        await q.edit_message_text("دسترسی‌های ربات برای این مدیر ذخیره شد."); return
+    await q.answer("عملیات نامعتبر است.",show_alert=True)
+
+
+async def admin_access_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    q=update.callback_query; chat=q.message.chat if q.message else None
+    if not chat or chat.type not in (ChatType.GROUP,ChatType.SUPERGROUP):
+        await q.answer("این بخش فقط داخل گروه است.",show_alert=True); return
+    try: actor=await context.bot.get_chat_member(chat.id,q.from_user.id)
+    except TelegramError:
+        await q.answer("بررسی مالک گروه ممکن نشد.",show_alert=True); return
+    if actor.status!="creator":
+        await q.answer("فقط صاحب گروه اجازه دارد.",show_alert=True); return
+    parts=q.data.split(":")
+    valid={key for key,_ in BOT_PERMISSION_SECTIONS}
+    if parts[1]=="revokeall": features=valid
+    elif parts[1]=="revoke" and len(parts)==3 and parts[2] in valid: features={parts[2]}
+    else:
+        await q.answer("گزینه نامعتبر است.",show_alert=True); return
+    try: admins=await context.bot.get_chat_administrators(chat.id)
+    except TelegramError:
+        await q.answer("فهرست مدیران دریافت نشد.",show_alert=True); return
+    changed=0
+    with db() as c:
+        for admin in admins:
+            if admin.status!=ChatMemberStatus.ADMINISTRATOR: continue
+            permissions=bot_permissions_for(chat.id,admin.user.id)
+            for key in features: permissions[key]=False
+            c.execute("INSERT INTO bot_admin_permissions(chat_id,user_id,permissions_json,updated_by) VALUES(?,?,?,?) "
+                      "ON CONFLICT(chat_id,user_id) DO UPDATE SET permissions_json=excluded.permissions_json,updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP",
+                      (chat.id,admin.user.id,json.dumps(permissions),q.from_user.id))
+            changed+=1
+        c.commit()
+    label="همه دسترسی‌ها" if parts[1]=="revokeall" else dict(BOT_PERMISSION_SECTIONS).get(next(iter(features)),next(iter(features)))
+    await q.edit_message_text(f"دسترسی «{label}» برای {persian_digits(changed)} مدیر لغو شد.")
+    await q.answer("انجام شد.")
+
+
+async def special_member_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    q=update.callback_query; chat=q.message.chat if q.message else None
+    if not chat or chat.type not in (ChatType.GROUP,ChatType.SUPERGROUP):
+        await q.answer("این بخش فقط داخل گروه است.",show_alert=True); return
+    try: actor=await context.bot.get_chat_member(chat.id,q.from_user.id)
+    except TelegramError:
+        await q.answer("بررسی مالک گروه ممکن نشد.",show_alert=True); return
+    if actor.status!="creator":
+        await q.answer("فقط صاحب گروه اجازه دارد.",show_alert=True); return
+    parts=q.data.split(":")
+    try: target_id=int(parts[2])
+    except (ValueError,IndexError):
+        await q.answer("کاربر نامعتبر است.",show_alert=True); return
+    if parts[1]=="revoke":
+        with db() as c:
+            c.execute("DELETE FROM special_members WHERE chat_id=? AND user_id=?",(chat.id,target_id)); c.commit()
+        await q.edit_message_text("دسترسی ویژه لغو شد."); return
+    if parts[1]!="set" or len(parts)!=4:
+        await q.answer("عملیات نامعتبر است.",show_alert=True); return
+    try: hours=int(parts[3])
+    except ValueError:
+        await q.answer("مدت نامعتبر است.",show_alert=True); return
+    if not 2<=hours<=10:
+        await q.answer("مدت باید بین ۲ تا ۱۰ ساعت باشد.",show_alert=True); return
+    try: member=await context.bot.get_chat_member(chat.id,target_id)
+    except TelegramError:
+        await q.answer("کاربر در گروه پیدا نشد.",show_alert=True); return
+    if member.status in (ChatMemberStatus.ADMINISTRATOR,"creator"):
+        await q.answer("این قابلیت فقط برای اعضای عادی است.",show_alert=True); return
+    expiry=datetime.now(timezone.utc)+timedelta(hours=hours)
+    with db() as c:
+        c.execute("INSERT INTO special_members(chat_id,user_id,granted_by,expires_at) VALUES(?,?,?,?) "
+                  "ON CONFLICT(chat_id,user_id) DO UPDATE SET granted_by=excluded.granted_by,expires_at=excluded.expires_at,created_at=CURRENT_TIMESTAMP",
+                  (chat.id,target_id,q.from_user.id,expiry.isoformat())); c.commit()
+    await q.edit_message_text(f"دسترسی ویژه برای {persian_digits(hours)} ساعت فعال شد. این کاربر ادمین تلگرام نشده است.")
+    await q.answer("دسترسی ویژه فعال شد.")
 
 
 async def admins_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
