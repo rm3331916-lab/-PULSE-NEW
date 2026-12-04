@@ -961,8 +961,21 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
         text = panel_header("دسترسی مدیران", update, "برای مشاهده وضعیت دسترسی هر مدیر، فهرست مدیران را باز کن.")
         markup = panel_footer([[InlineKeyboardButton(fancy_button_label("نمایش مدیران و دسترسی‌ها"), callback_data="list:admins")]])
     elif section == "security":
-        text = panel_header("امنیت و ضداسپم", update)
-        markup = panel_footer([[InlineKeyboardButton(fancy_button_label(f"{toggle(s.get('anti_spam',1))}ضداسپم"), callback_data="toggle:anti_spam:security"), InlineKeyboardButton(fancy_button_label(f"{toggle(s.get('anti_flood',1))}ضدسیل"), callback_data="toggle:anti_flood:security")], [InlineKeyboardButton(fancy_button_label(f"{toggle(s.get('lock_links',0))}قفل لینک"), callback_data="toggle:lock_links:security"), InlineKeyboardButton(fancy_button_label(f"{toggle(s.get('lock_forward',0))}قفل فوروارد"), callback_data="toggle:lock_forward:security")]])
+        ai_ready = ai_moderation_configured()
+        ai_label = f"{toggle(s.get('ai_moderation', 1))}هوش مصنوعی" if ai_ready else f"{toggle(0)}هوش مصنوعی (نیازمند API)"
+        text = panel_header(
+            "امنیت و ضداسپم",
+            update,
+            "هوش مصنوعی پیام‌ها را تحلیل می‌کند؛ برای فعال‌شدن واقعی باید OPENAI_API_KEY را در Variables سرویس Railway تنظیم کنی.",
+        )
+        markup = panel_footer([
+            [InlineKeyboardButton(fancy_button_label(f"{toggle(s.get('anti_spam',1))}ضداسپم"), callback_data="toggle:anti_spam:security"),
+             InlineKeyboardButton(fancy_button_label(f"{toggle(s.get('anti_flood',1))}ضدسیل"), callback_data="toggle:anti_flood:security")],
+            [InlineKeyboardButton(fancy_button_label(f"{toggle(s.get('lock_links',0))}قفل لینک"), callback_data="toggle:lock_links:security"),
+             InlineKeyboardButton(fancy_button_label(f"{toggle(s.get('lock_forward',0))}قفل فوروارد"), callback_data="toggle:lock_forward:security")],
+            [InlineKeyboardButton(fancy_button_label(ai_label), callback_data="toggle:ai_moderation:security"),
+             InlineKeyboardButton(fancy_button_label(f"{toggle(s.get('auto_kick_bots',1))}اخراج ربات‌های تلگرامی"), callback_data="toggle:auto_kick_bots:security")],
+        ])
     elif section == "admins":
         text = panel_header("مدیران و دسترسی‌ها", update)
         markup = panel_footer([[InlineKeyboardButton(fancy_button_label("نمایش مدیران و دسترسی‌ها"), callback_data="list:admins")], [InlineKeyboardButton(fancy_button_label("راهنمای دسترسی ربات"), callback_data="do:permissions")]])
@@ -1675,6 +1688,20 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
                 while len(repeats)>4: repeats.popleft()
                 if len(repeats)>=4 and len(set(repeats))==1:
                     reason, action = "repeat", 1
+    # The AI analyzes message text/captions, not account identity or client software.
+    # It only auto-deletes high-confidence violations; it never bans based on an AI guess.
+    if not reason and text.strip() and s.get("ai_moderation", 1):
+        ai_result = await analyze_message(text)
+        if ai_result and ai_result.confidence >= 0.94:
+            if ai_result.category in ("spam", "scam", "phishing", "malware"):
+                reason, action = "ai_spam", 1
+            elif ai_result.category in ("harassment", "threat", "sexual_content"):
+                reason, action = "ai_content", 1
+            if reason:
+                LOG.info(
+                    "AI moderation matched chat=%s user=%s category=%s confidence=%.2f",
+                    chat.id, user.id, ai_result.category, ai_result.confidence,
+                )
     if not reason:
         # Exact keyword filters are local lookups and never call AI.
         if text:
