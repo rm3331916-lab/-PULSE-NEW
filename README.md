@@ -16,7 +16,7 @@ Required: `BOT_TOKEN`
 
 Optional: `OWNER_ID` and the group-management settings documented in [BOT2_GUIDE.md](BOT2_GUIDE.md).
 
-No `TG_SESSION`, `API_ID`, or `API_HASH` variables are used. PULSE does not log in through a personal Telegram account, provide voice-chat playback, or include Truth or Dare.
+PULSE does not connect a personal Telegram account, play audio in group voice chats, or include Truth or Dare.
 
 ## Run and test
 
