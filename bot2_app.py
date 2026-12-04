@@ -1479,7 +1479,7 @@ async def anti_betrayal_member_update(update: Update, context: ContextTypes.DEFA
         return
     actor = event.from_user
     target = event.new_chat_member.user
-    if not actor or actor.id == target.id or is_owner(actor.id):
+    if not actor or actor.is_bot or actor.id == target.id or is_owner(actor.id):
         return
     try:
         actor_member = await context.bot.get_chat_member(chat.id, actor.id)
@@ -1933,6 +1933,15 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             if not current and not sudo:
                 await q.answer("فعال‌سازی اولیه ضد خیانت فقط توسط سودو انجام می‌شود.", show_alert=True)
                 return
+            if not current:
+                try:
+                    bot_member = await context.bot.get_chat_member(chat.id, context.bot.id)
+                except TelegramError:
+                    await q.answer("دسترسی ربات بررسی نشد.", show_alert=True)
+                    return
+                if bot_member.status != ChatMemberStatus.ADMINISTRATOR or not getattr(bot_member, "can_promote_members", False):
+                    await q.answer("برای عزل خودکار مدیران، ربات باید مدیر باشد و مجوز افزودن مدیران را داشته باشد.", show_alert=True)
+                    return
             value = 0 if current else 1
             with db() as c:
                 c.execute("UPDATE group_settings SET anti_betrayal_enabled=?,updated_at=CURRENT_TIMESTAMP WHERE chat_id=?", (value, chat.id))
