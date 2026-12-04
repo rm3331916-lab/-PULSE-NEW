@@ -16,7 +16,11 @@ from typing import Optional
 from zoneinfo import ZoneInfo
 
 from pulse.ai_moderation import analyze_message, ai_moderation_configured
-from pulse.user_intelligence import (\n    register_user_intelligence, member_report, suspicious_member_check,\n    member_statistics, active_members, member_topics,\n)\n
+from pulse.user_intelligence import (
+    register_user_intelligence, member_report, suspicious_member_check,
+    member_statistics, active_members, member_topics,
+)
+
 from telegram import (
     Update, InlineKeyboardButton, InlineKeyboardMarkup, BotCommand, MessageEntity,
     BotCommandScopeAllGroupChats, BotCommandScopeDefault, ChatPermissions,
@@ -58,7 +62,11 @@ PERSIAN_COMMAND_ALIASES = {
     "حذف فیلتر": "unfilter", "قفل": "lock", "گزارش": "report",
     "اشتراک": "subscription", "اتصال": "ping", "شناسه": "id",
     "شناسه گروه": "id", "آیدی": "id", "آمار کاربر": "id", "حذف اخطار": "clearwarn", "لغو اخطار": "clearwarn", "پاک کردن اخطار": "clearwarn",
-    "آمار": "report", "آمار گروه": "report",\n    "شناسایی عضو": "member_report", "پرونده عضو": "member_report",\n    "بررسی عضو": "suspicious_member_check", "آمار اعضا": "member_statistics",\n    "اعضای فعال": "active_members", "تحلیل پیام": "member_topics",\n}
+    "آمار": "report", "آمار گروه": "report",
+    "شناسایی عضو": "member_report", "پرونده عضو": "member_report",
+    "بررسی عضو": "suspicious_member_check", "آمار اعضا": "member_statistics",
+    "اعضای فعال": "active_members", "تحلیل پیام": "member_topics",
+}
 
 def fancy_button_label(text: str) -> str:
     """Apply PULSE decorative typography to Telegram inline-button labels."""
@@ -1866,7 +1874,11 @@ async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE)
         "unmute": unmute_command, "ban": ban_command, "unban": unban_command,
         "kick": kick_command, "welcome": welcome_command, "filter": filter_command,
         "filters": filters_command, "unfilter": unfilter_command, "lock": lock_command,
-        "report": report_command, "subscription": subscription_command,\n        "member_report": member_report, "suspicious_member_check": suspicious_member_check,\n        "member_statistics": member_statistics, "active_members": active_members,\n        "member_topics": member_topics,\n    }
+        "report": report_command, "subscription": subscription_command,
+        "member_report": member_report, "suspicious_member_check": suspicious_member_check,
+        "member_statistics": member_statistics, "active_members": active_members,
+        "member_topics": member_topics,
+    }
     callback = callbacks.get(command_name)
     if callback:
         await callback(update, context)
@@ -1874,7 +1886,10 @@ async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
 def register_handlers(application: Application) -> None:
     """Attach all group-management features to the one shared Telegram application."""
-    init_db()\n    register_user_intelligence(application)\n    application.add_handler(\n        MessageHandler(filters.ALL, preinstall_gate),
+    init_db()
+    register_user_intelligence(application)
+    application.add_handler(
+        MessageHandler(filters.ALL, preinstall_gate),
         group=-3,
     )
     application.add_handler(
