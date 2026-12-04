@@ -63,7 +63,8 @@ PERSIAN_COMMAND_ALIASES = {
     "خوشامدگویی": "welcome", "فیلتر": "filter", "فیلترها": "filters",
     "حذف فیلتر": "unfilter", "قفل": "lock", "گزارش": "report",
     "اشتراک": "subscription", "اتصال": "ping", "شناسه": "id",
-    "شناسه گروه": "id", "آیدی": "id", "آمار کاربر": "id", "حذف اخطار": "clearwarn", "لغو اخطار": "clearwarn", "پاک کردن اخطار": "clearwarn",
+    "شناسه گروه": "id", "آیدی": "id", "آمار کاربر": "id",
+    "قفل یوزرنیم": "username", "قفل_یوزرنیم": "username", "حذف اخطار": "clearwarn", "لغو اخطار": "clearwarn", "پاک کردن اخطار": "clearwarn",
     "آمار": "report", "آمار گروه": "report",
     "شناسایی عضو": "member_report", "پرونده عضو": "member_report", "گزارش عضو": "member_report",
     "بررسی عضو": "suspicious_member_check", "آمار اعضا": "member_statistics",
@@ -116,6 +117,8 @@ LOCK_ACTIONS = {
     4: "سکوت",
 }
 LOCK_ACTION_FIELDS = {key: f"lock_{key}_action" for page in LOCK_PAGES for key, _ in page}
+LOCK_ACTION_KEYS = {0: "off", 1: "delete", 2: "ban", 3: "warn", 4: "mute"}
+LOCK_ACTION_IDS = {value: key for key, value in LOCK_ACTION_KEYS.items()}
 LOCK_REASON_LABELS = {key: label for page in LOCK_PAGES for key, label in page}
 
 def lock_page_keyboard(page: int, current: dict) -> InlineKeyboardMarkup:
@@ -137,7 +140,7 @@ def lock_page_keyboard(page: int, current: dict) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(rows)
 
 def lock_action_keyboard(key: str, page: int) -> InlineKeyboardMarkup:
-    rows = [[InlineKeyboardButton(fancy_button_label(label), callback_data=f"lock:select:{key}:{action}:{page}")]
+    rows = [[InlineKeyboardButton(fancy_button_label(label), callback_data=f"lock:select:{key}:{LOCK_ACTION_KEYS[action]}:{page}")]
             for action, label in LOCK_ACTIONS.items()]
     rows.append([InlineKeyboardButton(fancy_button_label("بازگشت به قفل‌ها"), callback_data=f"lock:page:{page}")])
     return InlineKeyboardMarkup(rows)
@@ -327,15 +330,15 @@ def init_db() -> None:
             except sqlite3.OperationalError:
                 pass
         for field in LOCK_ACTION_FIELDS.values():
+            # New groups default to deleting links and usernames; existing saved
+            # values (including an intentional "off") must survive restarts.
+            default = 1 if field in ("lock_link_action", "lock_username_action") else 0
             try:
-                c.execute(f"ALTER TABLE group_settings ADD COLUMN {field} INTEGER NOT NULL DEFAULT {1 if field == 'lock_link_action' else 0}")
+                c.execute(f"ALTER TABLE group_settings ADD COLUMN {field} INTEGER NOT NULL DEFAULT {default}")
             except sqlite3.OperationalError:
                 pass
         # Preserve the old binary link/forward settings as the delete-message action.
         c.execute("UPDATE group_settings SET lock_link_action=1 WHERE lock_links=1 AND lock_link_action=0")
-        # Username blocking is enabled by default for existing groups as requested.
-        # Admins can still change this setting from the panel after startup.
-        c.execute("UPDATE group_settings SET lock_username_action=1 WHERE lock_username_action=0")
         c.execute("UPDATE group_settings SET lock_links=1 WHERE lock_link_action=1")
         c.execute("UPDATE group_settings SET lock_forward_action=1 WHERE lock_forward=1 AND lock_forward_action=0")
         c.commit()
@@ -767,6 +770,12 @@ async def panel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.effective_message.reply_text(panel_header("پنل مدیریت PULSE", update, "بخش موردنظر را انتخاب کن."), reply_markup=main_keyboard(bool(update.effective_user and is_owner(update.effective_user.id))), parse_mode="HTML")
 async def settings_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if await require_admin(update, context): await show_panel(update, context, "settings")
+
+async def username_lock_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Open the database-backed Persian content-lock panel at its first page."""
+    if await require_admin(update, context):
+        await show_panel(update, context, "locks")
+
 async def security_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if await require_admin(update, context): await show_panel(update, context, "security")
 async def admins_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1140,7 +1149,9 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 )
                 return
             if parts[1] == "select" and len(parts) == 5:
-                key, action, page = parts[2], int(parts[3]), max(1, min(5, int(parts[4])))
+                key, raw_action, page = parts[2], parts[3], max(1, min(5, int(parts[4])))
+                # Accept old numeric callback payloads while issuing English IDs going forward.
+                action = int(raw_action) if raw_action.isdigit() else LOCK_ACTION_IDS.get(raw_action, -1)
                 if key not in LOCK_ACTION_FIELDS or action not in LOCK_ACTIONS or not any(k == key for k, _ in LOCK_PAGES[page - 1]):
                     raise ValueError
                 if action in (1, 2, 3, 4):
@@ -1867,7 +1878,7 @@ async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE)
     context._args = args
     callbacks = {
         "start": start, "help": help_command, "ping": ping, "id": show_id, "install": install_command, "nickname": nickname_command,
-        "panel": panel, "settings": settings_command, "security": security_command,
+        "panel": panel, "settings": settings_command, "username": username_lock_command, "security": security_command,
         "admins": admins_command, "permissions": permissions_command, "owner": owner_command,
         "support": support_command, "warn": warn_command, "clearwarn": clearwarn_command, "mute": mute_command,
         "unmute": unmute_command, "ban": ban_command, "unban": unban_command,
@@ -1903,7 +1914,7 @@ def register_handlers(application: Application) -> None:
     )
     handlers = [
         ("start", start), ("help", help_command), ("ping", ping), ("id", show_id), ("install", install_command), ("nickname", nickname_command),
-        ("panel", panel), ("settings", settings_command), ("security", security_command),
+        ("panel", panel), ("settings", settings_command), ("username", username_lock_command), ("security", security_command),
         ("admins", admins_command), ("permissions", permissions_command),
         ("owner", owner_command), ("support", support_command), ("warn", warn_command),
         ("mute", mute_command), ("unmute", unmute_command), ("ban", ban_command),
