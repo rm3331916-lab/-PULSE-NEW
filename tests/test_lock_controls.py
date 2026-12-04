@@ -91,6 +91,10 @@ class LockPanelTests(unittest.TestCase):
         self.assertIn("english", matches)
         self.assertIn("text", matches)
 
+    def test_profanity_matching_avoids_common_word_false_positive(self):
+        self.assertNotIn("profanity", bot2_app.message_lock_matches(fake_message(text="کسی"), "کسی"))
+        self.assertIn("profanity", bot2_app.message_lock_matches(fake_message(text="کصکش"), "کصکش"))
+
     def test_each_message_media_type_has_a_lock_match(self):
         cases = [
             ({"forward_origin": object()}, "forward"),
