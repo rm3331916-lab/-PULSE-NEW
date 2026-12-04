@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from typing import Optional
 
 LOG = logging.getLogger("PULSE_AI_MODERATION")
+_CLIENT = None
+_CLIENT_API_KEY = None
 
 ALLOWED_CATEGORIES = {
     "normal", "spam", "scam", "phishing", "malware",
@@ -59,14 +61,17 @@ async def analyze_message(text: str) -> Optional[AIResult]:
         return None
 
     try:
-        from openai import AsyncOpenAI
+        global _CLIENT, _CLIENT_API_KEY
+        if _CLIENT is None or _CLIENT_API_KEY != api_key:
+            from openai import AsyncOpenAI
 
-        client = AsyncOpenAI(
-            api_key=api_key,
-            timeout=float(os.getenv("PULSE_AI_TIMEOUT_SECONDS", "7")),
-            max_retries=0,
-        )
-        response = await client.chat.completions.create(
+            _CLIENT = AsyncOpenAI(
+                api_key=api_key,
+                timeout=float(os.getenv("PULSE_AI_TIMEOUT_SECONDS", "7")),
+                max_retries=0,
+            )
+            _CLIENT_API_KEY = api_key
+        response = await _CLIENT.chat.completions.create(
             model=os.getenv("PULSE_AI_MODEL", "gpt-4o-mini"),
             temperature=0,
             max_tokens=120,
