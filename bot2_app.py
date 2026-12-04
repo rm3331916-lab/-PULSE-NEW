@@ -1518,16 +1518,21 @@ async def sticker_lock_enable_command(update: Update, context: ContextTypes.DEFA
     chat, message = update.effective_chat, update.effective_message
     if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP) or not message:
         return
+    current_action = int(settings(chat.id).get("lock_sticker_action", 0) or 0)
+    selected_action = current_action or 1
     try:
         bot_member = await context.bot.get_chat_member(chat.id, context.bot.id)
     except TelegramError:
-        await message.reply_text("مجوز حذف پیام‌های ربات بررسی نشد؛ دسترسی ربات را بررسی کن.")
+        await message.reply_text("دسترسی لازم ربات بررسی نشد؛ دسترسی ربات را بررسی کن.")
         return
-    if bot_member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator") or not getattr(bot_member, "can_delete_messages", False):
-        await message.reply_text("برای فعال‌کردن قفل استیکر، ربات باید مجوز حذف پیام‌ها داشته باشد.")
+    required = "can_delete_messages" if selected_action == 1 else "can_restrict_members"
+    if bot_member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator") or not getattr(bot_member, required, False):
+        permission_label = "حذف پیام‌ها" if selected_action == 1 else "محدودکردن و اخراج اعضا"
+        await message.reply_text(f"برای فعال‌کردن قفل استیکر با این حالت، ربات باید مجوز «{permission_label}» داشته باشد.")
         return
-    set_lock_action(chat.id, "sticker", 1)
-    await message.reply_text("قفل استیکر فعال شد.")
+    if current_action == 0:
+        set_lock_action(chat.id, "sticker", 1)
+    await message.reply_text("قفل استیکر فعال شد؛ حالت انتخاب‌شده در تنظیمات حفظ شد.")
 
 
 async def sticker_lock_disable_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
