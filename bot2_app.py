@@ -1343,12 +1343,7 @@ def lock_warning_text(user, reason: str, count: int, kicked: bool = False, kick_
         label = LOCK_REASON_LABELS.get(reason, "گروه")
         message = f"{target_mention(user)} به دلیل قفل {label} اخطار گرفت. تعداد اخطار: {persian_digits(count)}."
     if kicked:
-        limit = warning_settings_for_notice = 3
-        try:
-            limit = warning_settings(user_chat_id_for_warning_notice)[0]
-        except Exception:
-            pass
-        return message + f" به دلیل دریافت {persian_digits(limit)} اخطار از گروه اخراج شد."
+        return message + " به دلیل رسیدن به حد اخطار از گروه اخراج شد."
     if kick_failed:
         return message + " اما اخراج از گروه انجام نشد؛ دسترسی ربات به اخراج اعضا را بررسی کنید."
     return message
