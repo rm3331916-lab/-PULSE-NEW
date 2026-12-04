@@ -57,7 +57,7 @@ PERSIAN_COMMAND_ALIASES = {
     "شروع": "start", "راهنما": "help", "پنل": "panel", "نصب": "install", "لقب ربات": "nickname",
     "تنظیمات": "settings", "امنیت": "security", "مدیران": "admins", "ضد خیانت": "anti_betrayal",
     "ادمین": "admin_panel", "تنظیم ادمین": "admin_panel", "افزودن مدیر": "admin_panel",
-    "دسترسی مدیران": "admin_access", "دسترسی": "admin_access", "ویژه": "special_member", "لغو ویژه": "special_revoke",
+    "دسترسی مدیران": "admin_access", "دسترسی": "admin_access", "ویژه": "special_member", "تنظیم ویژه": "special_member", "لغو ویژه": "special_revoke",
     "حذف ادمین": "demote_admin", "حذف مدیر": "demote_admin", "promoteadmin": "admin_panel", "demoteadmin": "demote_admin",
     "مالک": "owner", "پشتیبانی": "support",
     "پاکسازی لیست سکوت": "clear_mutes", "لیست سکوت": "list_mutes",
