@@ -154,7 +154,15 @@ def message_lock_matches(msg, text: str) -> list[str]:
         entity.type in (MessageEntity.URL, MessageEntity.TEXT_LINK) for entity in entities
     ):
         matches.append("link")
-    if re.search(r"(?<![\w])@[A-Za-z0-9_]{5,32}\b", text):
+    # Telegram may mark @usernames as MENTION entities; also inspect the
+    # raw text with ASCII-only boundaries so Persian text next to an @name
+    # does not prevent detection.
+    has_username_entity = any(entity.type == MessageEntity.MENTION for entity in entities)
+    has_username_text = re.search(
+        r"(?<![A-Za-z0-9_])@[A-Za-z0-9_]{5,32}(?![A-Za-z0-9_])",
+        text,
+    ) is not None
+    if has_username_entity or has_username_text:
         matches.append("username")
     if re.search(r"#[\wآ-ی]+", text):
         matches.append("hashtag")

@@ -91,6 +91,22 @@ class LockPanelTests(unittest.TestCase):
         self.assertIn("english", matches)
         self.assertIn("text", matches)
 
+    def test_username_lock_detects_real_telegram_username_formats(self):
+        cases = [
+            ("@A2HAD5", "username"),
+            ("سلام @A2HAD5", "username"),
+            ("یوزرنیم:@A2HAD5!", "username"),
+            ("(@A2HAD5)", "username"),
+        ]
+        for value, expected in cases:
+            with self.subTest(value=value):
+                self.assertIn(expected, bot2_app.message_lock_matches(fake_message(text=value), value))
+
+    def test_username_lock_detects_telegram_mention_entity(self):
+        entity = bot2_app.MessageEntity(type=bot2_app.MessageEntity.MENTION, offset=0, length=7)
+        message = fake_message(text="A2HAD5", entities=[entity])
+        self.assertIn("username", bot2_app.message_lock_matches(message, "A2HAD5"))
+
     def test_profanity_matching_avoids_common_word_false_positive(self):
         self.assertNotIn("profanity", bot2_app.message_lock_matches(fake_message(text="کسی"), "کسی"))
         self.assertIn("profanity", bot2_app.message_lock_matches(fake_message(text="کصکش"), "کصکش"))
