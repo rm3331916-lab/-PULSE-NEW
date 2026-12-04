@@ -294,12 +294,23 @@ def list_page_keyboard(page: int) -> InlineKeyboardMarkup:
                      InlineKeyboardButton(fancy_button_label("تایید و برگشت"), callback_data="panel:home")])
     return InlineKeyboardMarkup(rows)
 
+SETTINGS_ITEMS = [
+    ("قفل ها", "panel:locks"),
+    ("قفل های گروه", "panel:group_locks"),
+    ("تنظیمات پیشرفته", "panel:advanced_settings"),
+    ("تایید و برگشت", "panel:home"),
+]
+
 def settings_keyboard() -> InlineKeyboardMarkup:
-    return panel_footer([
-        [InlineKeyboardButton(fancy_button_label("تنظیمات اشتراک"), callback_data="panel:subscription")],
-        [InlineKeyboardButton(fancy_button_label("دسترسی‌های اصلی"), callback_data="panel:core_permissions")],
-        [InlineKeyboardButton(fancy_button_label("دسترسی مدیران"), callback_data="panel:admin_permissions")],
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton(fancy_button_label(label), callback_data=callback)]
+        for label, callback in SETTINGS_ITEMS
     ])
+
+def settings_submenu_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([[
+        InlineKeyboardButton(fancy_button_label("تایید و برگشت"), callback_data="panel:settings")
+    ]])
 
 def admin_permission_line(member) -> str:
     user = member.user
@@ -735,6 +746,19 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
     elif section == "settings":
         text = panel_header("تنظیمات PULSE", update, "یکی از بخش‌های تنظیمات را انتخاب کن.")
         markup = settings_keyboard()
+    elif section in ("locks", "group_locks", "advanced_settings"):
+        titles = {
+            "locks": "قفل ها",
+            "group_locks": "قفل های گروه",
+            "advanced_settings": "تنظیمات پیشرفته",
+        }
+        hints = {
+            "locks": "این بخش هنوز تنظیمات مستقل خود را دریافت نکرده است. گزینه‌های امنیتی موجود از بخش «امنیت و ضداسپم» قابل دسترسی‌اند.",
+            "group_locks": "تنظیمات قفل سراسری گروه هنوز در این پنل پیاده‌سازی نشده است؛ هیچ قفلی بدون انتخاب و تأیید شما فعال نمی‌شود.",
+            "advanced_settings": "گزینه‌های این بخش هنوز تعریف نشده‌اند و فعلاً تنظیمی در این صفحه تغییر نمی‌کند.",
+        }
+        text = panel_header(titles[section], update, hints[section])
+        markup = settings_submenu_keyboard()
     elif section == "core_permissions":
         if chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
             try:
