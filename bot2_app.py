@@ -3835,7 +3835,7 @@ async def _tag_category_members(chat_id: int, category: str, bot) -> list[dict]:
             "SELECT DISTINCT user_id FROM daily_user_activity WHERE chat_id=? AND last_seen>=?",(chat_id,cutoff)
         ).fetchall()}
         new_ids={int(r["added_user_id"]) for r in c.execute(
-            "SELECT added_user_id FROM invited_members WHERE chat_id=? AND added_at>=?",(chat_id,cutoff)
+            "SELECT added_user_id FROM invited_members WHERE chat_id=? AND datetime(added_at)>=datetime(?)",(chat_id,cutoff)
         ).fetchall()}
     known_rows=[{"user_id":int(r["user_id"]),"full_name":r["full_name"] or "کاربر"} for r in known]
     if category.startswith("admins_"):
