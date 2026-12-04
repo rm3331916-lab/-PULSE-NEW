@@ -1567,6 +1567,17 @@ async def preinstall_gate(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     # Before installation or after expiry, the bot remains silent in this group.
     raise ApplicationHandlerStop
 
+async def delete_username_lock_message(msg, chat_id: int) -> None:
+    """Delete a message containing another user's username without punishing its sender."""
+    try:
+        await msg.delete()
+        with db() as c:
+            c.execute("UPDATE activity SET deleted=deleted+1 WHERE chat_id=?", (chat_id,))
+            c.commit()
+    except TelegramError as exc:
+        LOG.warning("Could not delete message for username lock in %s: %s", chat_id, exc)
+
+
 async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     msg, chat = update.effective_message, update.effective_chat
     # Prefer the sender attached to the message itself; this is the Telegram
@@ -1627,11 +1638,10 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
     action = 0
     matched_locks = message_lock_matches(msg, text)
     if "username" in matched_locks:
-        username_action = int(s.get(LOCK_ACTION_FIELDS["username"], 0) or 0)
-        LOG.info(
-            "Username lock candidate chat=%s user=%s sender_username=%s configured_action=%s",
-            chat.id, user.id, getattr(user, "username", None), username_action,
-        )
+        # Username violations are always delete-only. Ignore the panel action
+        # and return before any other matching lock can ban, warn, or mute.
+        await delete_username_lock_message(msg, chat.id)
+        return
     for lock_key in matched_locks:
         selected_action = int(s.get(LOCK_ACTION_FIELDS[lock_key], 0) or 0)
         if selected_action:
