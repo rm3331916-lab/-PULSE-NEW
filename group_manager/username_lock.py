@@ -103,7 +103,16 @@ async def enforce_username_lock(update: Update, context: ContextTypes.DEFAULT_TY
         )
 
 def register_username_lock(application) -> None:
-    application.add_handler(CommandHandler(["username", "قفل_یوزرنیم"], username_lock_panel))
+    # Telegram bot commands must use Latin a-z, digits, and underscores.
+    # Keep the English slash command and handle the Persian alias as plain text.
+    application.add_handler(CommandHandler("username", username_lock_panel))
+    application.add_handler(
+        MessageHandler(
+            filters.TEXT & ~filters.COMMAND & filters.Regex(r"^قفل_یوزرنیم$"),
+            username_lock_panel,
+        ),
+        group=0,
+    )
     application.add_handler(CallbackQueryHandler(username_lock_callback, pattern=r"^username_lock:(delete|off)$"), group=-1)
     application.add_handler(
         MessageHandler(filters.ChatType.GROUPS & (filters.TEXT | filters.CAPTION), enforce_username_lock),
