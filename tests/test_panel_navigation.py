@@ -25,23 +25,23 @@ class PanelNavigationTests(unittest.TestCase):
         self.assertNotIn("panel:speaker_fun", callbacks(main_keyboard()))
         self.assertEqual(callbacks(main_keyboard())[-1], "panel:close")
 
-    def test_list_page_one_items_and_pagination(self):
+    def test_lists_menu_contains_only_four_real_moderation_lists(self):
+        self.assertEqual(
+            LIST_PAGE_1,
+            [
+                ("لیست بن", "banned"),
+                ("لیست سکوت", "muted"),
+                ("لیست اخطار", "warnings"),
+                ("لیست تبچی", "tabchi"),
+            ],
+        )
         markup = list_page_keyboard(1)
-        shown = labels(markup)
-        for label, _ in LIST_PAGE_1:
-            self.assertTrue(any(label in item for item in shown), label)
-        self.assertTrue(any("صفحه قبل" in item for item in shown))
-        self.assertTrue(any("صفحه بعد" in item for item in shown))
-        self.assertIn("panel:lists_2", callbacks(markup))
-
-    def test_list_page_two_items_and_pagination(self):
-        markup = list_page_keyboard(2)
-        shown = labels(markup)
-        for label, _ in LIST_PAGE_2:
-            self.assertTrue(any(label in item for item in shown), label)
-        self.assertTrue(any("صفحه قبل" in item for item in shown))
-        self.assertTrue(any("تایید و برگشت" in item for item in shown))
-        self.assertIn("panel:lists_1", callbacks(markup))
+        self.assertEqual(
+            [x for x in callbacks(markup) if x.startswith("list:")],
+            ["list:banned", "list:muted", "list:warnings", "list:tabchi"],
+        )
+        self.assertNotIn("panel:lists_2", callbacks(markup))
+        self.assertEqual(LIST_PAGE_2, [])
 
     def test_settings_menu_exact_order_and_navigation(self):
         self.assertEqual(
