@@ -2187,7 +2187,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     if not q:
         return
     data = q.data or ""
-    if not data.startswith("install:plan:"):
+    if not data.startswith(("install:plan:", "tag:")):
         await q.answer()
     if data.startswith("tag:"):
         await tag_callback(update, context)
@@ -3675,13 +3675,18 @@ async def welcome_new_members(update: Update, context: ContextTypes.DEFAULT_TYPE
         return
     inviter = msg.from_user
     for member in msg.new_chat_members:
-        if inviter and inviter.id != member.id:
-            with db() as c:
+        with db() as c:
+            c.execute(
+                "INSERT INTO seen_members(chat_id,user_id,username,full_name) VALUES(?,?,?,?) "
+                "ON CONFLICT(chat_id,user_id) DO UPDATE SET username=excluded.username,full_name=excluded.full_name",
+                (chat.id,member.id,member.username,member.full_name or "کاربر")
+            )
+            if inviter and inviter.id != member.id:
                 c.execute(
                     "INSERT OR IGNORE INTO invited_members(chat_id,inviter_id,added_user_id) VALUES(?,?,?)",
                     (chat.id, inviter.id, member.id)
                 )
-                c.commit()
+            c.commit()
         s = settings(chat.id)
         if member.is_bot:
             # Telegram's is_bot flag is authoritative; never affect group admins.
@@ -3898,7 +3903,7 @@ async def tag_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             await q.message.reply_text("ارسال بخشی از تگ‌ها با خطا روبه‌رو شد؛ دسترسی ارسال پیام ربات را بررسی کن.")
             return
 
-async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None;
+async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     message = update.effective_message
     if not message or not message.text:
         return
