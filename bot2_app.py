@@ -104,6 +104,7 @@ LOCK_ACTIONS = {
     4: "سکوت",
 }
 LOCK_ACTION_FIELDS = {key: f"lock_{key}_action" for page in LOCK_PAGES for key, _ in page}
+LOCK_REASON_LABELS = {key: label for page in LOCK_PAGES for key, label in page}
 
 def lock_page_keyboard(page: int, current: dict) -> InlineKeyboardMarkup:
     page = max(1, min(5, int(page)))
@@ -1169,6 +1170,17 @@ def target_mention(user) -> str:
     return f'<a href="tg://user?id={user.id}">{name}</a>'
 
 
+def lock_warning_text(user, reason: str, count: int, kicked: bool = False, kick_failed: bool = False) -> str:
+    """Build a user-facing warning that names the exact violated lock."""
+    label = LOCK_REASON_LABELS.get(reason, "گروه")
+    message = f"{target_mention(user)} به دلیل قفل {label} اخطار گرفت. تعداد اخطار: {count}."
+    if kicked:
+        return message + " از گروه اخراج شد."
+    if kick_failed:
+        return message + " اما اخراج از گروه انجام نشد؛ دسترسی ربات به اخراج اعضا را بررسی کنید."
+    return message
+
+
 async def resolve_target(update: Update, context: ContextTypes.DEFAULT_TYPE):
     message, chat = update.effective_message, update.effective_chat
     if not message or not chat: return None
@@ -1553,18 +1565,13 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
             await context.bot.ban_chat_member(chat.id, user.id)
         elif action == 3:
             count, kicked = await register_warning(chat.id, user, context.bot)
-            if kicked:
-                warning_text = (
-                    f"اخطار سوم برای {target_mention(user)} ثبت شد و کاربر به‌صورت خودکار از گروه اخراج شد. "
-                    "شمارش اخطارهای بعدی از صفر شروع می‌شود."
-                )
-            elif count >= WARNING_LIMIT:
-                warning_text = (
-                    f"اخطار برای {target_mention(user)} ثبت شد. تعداد: {count}؛ "
-                    "اما اخراج خودکار انجام نشد. دسترسی ربات به اخراج اعضا را بررسی کن."
-                )
-            else:
-                warning_text = f"اخطار برای {target_mention(user)} ثبت شد. تعداد: {count} از {WARNING_LIMIT}"
+            warning_text = lock_warning_text(
+                user,
+                reason,
+                count,
+                kicked=kicked,
+                kick_failed=(count >= WARNING_LIMIT and not kicked),
+            )
             await context.bot.send_message(chat.id, warning_text, parse_mode="HTML")
         elif action == 4:
             minutes = FLOOD_MUTE_MINUTES if reason == "flood" else 10
