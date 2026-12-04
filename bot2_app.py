@@ -808,6 +808,9 @@ def command_bot_feature(update: Update) -> str | None:
         "forward_status_channel": "advanced_settings", "forward_status_user": "advanced_settings",
         "forward_status_all": "advanced_settings",
         "security": "security",
+        # Admin roster and editor are reserved for the group owner; Telegram
+        # admin status alone must never grant access to this management area.
+        "admins": "admin_management", "permissions": "admin_management",
         "filter": "members", "filters": "members", "unfilter": "members",
         "member_report": "members", "suspicious_member_check": "members",
         "member_statistics": "members", "active_members": "members", "member_topics": "members",
