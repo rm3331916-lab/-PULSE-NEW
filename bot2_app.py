@@ -167,11 +167,11 @@ def message_lock_matches(msg, text: str) -> list[str]:
     # a visible @username. Detect profile links in both entity.url and raw URL
     # text; do not treat invite links (t.me/+...) as usernames.
     telegram_profile_link = re.compile(
-        r"(?i)(?:https?://)?(?:www\\.)?(?:t\\.me|telegram\\.me)/"
+        r"(?i)(?:https?://)?(?:www\.)?(?:t\.me|telegram\.me)/"
         r"[A-Za-z][A-Za-z0-9_]{4,31}(?:[/?#]|$)"
     )
     telegram_resolve_link = re.compile(
-        r"(?i)tg://resolve\\?[^\\s]*domain=[A-Za-z][A-Za-z0-9_]{4,31}(?:&|$)"
+        r"(?i)tg://resolve\?[^\s]*domain=[A-Za-z][A-Za-z0-9_]{4,31}(?:&|$)"
     )
     has_username_link = any(
         entity.type == MessageEntity.TEXT_LINK
