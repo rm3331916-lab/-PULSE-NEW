@@ -10,7 +10,7 @@ Group management runs inside the single PULSE application. There is no separate 
 - Optional: BOT2_DB_PATH — SQLite path. Defaults to data/pulse_bot2.sqlite3.
 - Optional: BOT_STATS_TIMEZONE — IANA timezone; defaults to Asia/Tehran.
 
-Do not configure BOT2_TOKEN, TG_SESSION, API_ID, or API_HASH; these are not used by this bot.
+Do not add a second bot token or put any token or secret in source files; keep BOT_TOKEN only in Railway's private Variables.
 
 Railway start command: python bot.py. The repository railway.json requests one replica and zero deployment overlap because Telegram polling permits only one active getUpdates consumer per token.
 
