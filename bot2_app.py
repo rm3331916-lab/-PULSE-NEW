@@ -1368,34 +1368,45 @@ def normalize_user_id_digits(value: str) -> str:
     ))
 
 
-def mute_duration(args: list[str], has_reply: bool = False) -> tuple[int, str]:
-    """Parse mute duration as minutes or hours; default to 10 minutes."""
+def mute_duration(args: list[str], has_reply: bool = False) -> tuple[Optional[int], str]:
+    """No duration means permanent mute; a bare number means minutes."""
     values = list(args or [])
     if not has_reply and values:
         first = values[0].lstrip("@")
         if first.isdigit() or (values[0].startswith("@") and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{4,31}", first)):
             values = values[1:]
 
+    number_words = {
+        "یک": 1, "يک": 1, "اول": 1,
+        "دو": 2, "سه": 3, "چهار": 4, "پنج": 5,
+        "شش": 6, "شیش": 6, "هفت": 7, "هشت": 8, "نه": 9, "ده": 10,
+        "یازده": 11, "دوازده": 12, "سیزده": 13, "چهارده": 14, "پانزده": 15,
+        "شانزده": 16, "هفده": 17, "هجده": 18, "نوزده": 19, "بیست": 20,
+    }
+    hour_units = ("ساعت", "ساعته", "ساعتی", "ساعتها", "ساعت ها", "h", "hr", "hrs", "hour", "hours")
+    minute_units = ("دقیقه", "دقیقه ای", "دقیقه‌ای", "دقیقهها", "دقیقه ها", "m", "min", "mins", "minute", "minutes")
+
     for index, token in enumerate(values):
-        compact = normalize_user_id_digits(token.strip().casefold())
+        normalized = normalize_text_command(token.strip())
+        compact = normalize_user_id_digits(normalized)
         match = re.fullmatch(r"(\d+)(m|min|mins|minute|minutes|h|hr|hrs|hour|hours)?", compact)
-        if not match:
+        if match:
+            amount = max(1, int(match.group(1)))
+            unit = match.group(2) or ""
+        elif normalized in number_words:
+            amount = number_words[normalized]
+            unit = ""
+        else:
             continue
-        amount = max(1, int(match.group(1)))
-        unit = match.group(2) or ""
+
         next_unit = normalize_text_command(values[index + 1]) if index + 1 < len(values) else ""
-        is_hours = unit in ("h", "hr", "hrs", "hour", "hours") or next_unit in (
-            "ساعت", "ساعته", "ساعتی", "ساعتها", "ساعت‌ها", "h", "hr", "hrs", "hour", "hours"
-        )
-        is_minutes = unit in ("m", "min", "mins", "minute", "minutes") or next_unit in (
-            "دقیقه", "دقیقه‌ای", "دقیقه ای", "دقیقهها", "دقیقه‌ها", "m", "min", "mins", "minute", "minutes"
-        )
-        total = amount * 60 if is_hours else amount
-        total = min(max(total, 1), 525600)
-        if total % 60 == 0 and is_hours:
-            return total, f"{persian_digits(total // 60)} ساعت"
-        return total, f"{persian_digits(total)} دقیقه"
-    return 10, "۱۰ دقیقه"
+        is_hours = unit in ("h", "hr", "hrs", "hour", "hours") or next_unit in hour_units
+        total = min(max(amount * 60 if is_hours else amount, 1), 525600)
+        if is_hours:
+            return total, f"{persian_digits(amount)} ساعت"
+        return total, f"{persian_digits(amount)} دقیقه"
+
+    return None, "دائمی"
 
 
 async def resolve_target(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1750,30 +1761,35 @@ async def mute_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         )
     )
     minutes, duration_label = mute_duration(context.args or [], has_reply=has_reply)
-    until = datetime.now(timezone.utc) + timedelta(minutes=minutes)
+    until = datetime.now(timezone.utc) + timedelta(minutes=minutes) if minutes is not None else None
     try:
-        await context.bot.restrict_chat_member(
-            update.effective_chat.id,
-            target.id,
-            permissions=ChatPermissions(
-                can_send_messages=False,
-                can_send_audios=False,
-                can_send_documents=False,
-                can_send_photos=False,
-                can_send_videos=False,
-                can_send_video_notes=False,
-                can_send_voice_notes=False,
-                can_send_polls=False,
-                can_send_other_messages=False,
-                can_add_web_page_previews=False,
-            ),
-            until_date=until,
+        mute_permissions = ChatPermissions(
+            can_send_messages=False,
+            can_send_audios=False,
+            can_send_documents=False,
+            can_send_photos=False,
+            can_send_videos=False,
+            can_send_video_notes=False,
+            can_send_voice_notes=False,
+            can_send_polls=False,
+            can_send_other_messages=False,
+            can_add_web_page_previews=False,
         )
+        if until is None:
+            await context.bot.restrict_chat_member(
+                update.effective_chat.id, target.id, permissions=mute_permissions
+            )
+        else:
+            await context.bot.restrict_chat_member(
+                update.effective_chat.id, target.id,
+                permissions=mute_permissions, until_date=until
+            )
         record_moderation(update.effective_chat.id,target,"mute",until)
-        await update.effective_message.reply_text(
-            f"کاربر {target_mention(target)} برای {duration_label} سکوت شد.",
-            parse_mode="HTML",
-        )
+        if minutes is None:
+            result_text = f"کاربر {target_mention(target)} به‌صورت دائمی سکوت شد؛ برای رفع آن «حذف سکوت» را اجرا کن."
+        else:
+            result_text = f"کاربر {target_mention(target)} برای {duration_label} سکوت شد."
+        await update.effective_message.reply_text(result_text, parse_mode="HTML")
     except TelegramError as exc:
         LOG.warning("Mute failed for user %s in group %s: %s", target.id, update.effective_chat.id, exc)
         await update.effective_message.reply_text("سکوت کاربر انجام نشد.")
