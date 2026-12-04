@@ -38,7 +38,7 @@ async def _is_admin(update: Update, context: ContextTypes.DEFAULT_TYPE, user_id:
         return member.status in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER)
     except TelegramError:
         log.exception("Could not check admin status in chat %s", chat.id)
-        return False
+        return None
 
 async def username_lock_panel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     chat, user, message = update.effective_chat, update.effective_user, update.effective_message
@@ -91,7 +91,8 @@ async def enforce_username_lock(update: Update, context: ContextTypes.DEFAULT_TY
     entities = list(message.entities or ()) + list(message.caption_entities or ())
     if not contains_username_content(text, entities):
         return
-    if await _is_admin(update, context, user.id):
+    admin_status = await _is_admin(update, context, user.id)
+    if admin_status is not False:  # Fail closed if Telegram role lookup fails.
         return
     try:
         await message.delete()
