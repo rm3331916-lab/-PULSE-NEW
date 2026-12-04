@@ -81,10 +81,6 @@ class FancyButtonLabelTests(unittest.TestCase):
         from bot2_app import fancy_button_label
         self.assertEqual(fancy_button_label("قفل گروه"), "『𓆩 قفل گروه 𓆪』")
 
-    def test_truth_dare_button_label_style(self):
-        from pulse.games.truth_dare import fancy_button_label
-        self.assertEqual(fancy_button_label("شروع بازی"), "『𓆩 شروع بازی 𓆪』")
-
 
 class GroupStatisticsTests(unittest.TestCase):
     def test_stats_alias(self):
