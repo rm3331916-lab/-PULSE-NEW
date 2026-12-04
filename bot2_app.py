@@ -1626,7 +1626,7 @@ async def demote_admin_command(update: Update, context: ContextTypes.DEFAULT_TYP
         await context.bot.promote_chat_member(update.effective_chat.id,target.id,
             can_change_info=False,can_delete_messages=False,can_invite_users=False,
             can_restrict_members=False,can_pin_messages=False,can_promote_members=False,
-            can_manage_video_chats=False,can_manage_topics=False,can_manage_chat=False)
+            can_manage_video_chats=False,can_manage_topics=False)
         with db() as c:
             c.execute("DELETE FROM bot_managed_admins WHERE chat_id=? AND user_id=?",(update.effective_chat.id,target.id))
             c.execute("DELETE FROM pending_admin_changes WHERE chat_id=? AND user_id=?",(update.effective_chat.id,target.id)); c.commit()
