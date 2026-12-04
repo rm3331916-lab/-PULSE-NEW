@@ -1,0 +1,132 @@
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import bot2_app
+
+
+def buttons(markup):
+    return [button for row in markup.inline_keyboard for button in row]
+
+
+def fake_message(**overrides):
+    values = {
+        "forward_origin": None,
+        "entities": None,
+        "caption_entities": None,
+        "text": None,
+        "caption": None,
+        "location": None,
+        "venue": None,
+        "contact": None,
+        "photo": None,
+        "video": None,
+        "voice": None,
+        "audio": None,
+        "game": None,
+        "sticker": None,
+        "document": None,
+        "via_bot": None,
+        "video_note": None,
+    }
+    values.update(overrides)
+    return SimpleNamespace(**values)
+
+
+class LockPanelTests(unittest.TestCase):
+    def test_five_pages_match_the_requested_categories(self):
+        self.assertEqual(
+            [[label for _, label in page] for page in bot2_app.LOCK_PAGES],
+            [
+                ["لینک", "فوروارد", "یوزرنیم", "هشتگ"],
+                ["فارسی", "انگلیسی", "فحش", "موقعیت", "ایموجی"],
+                ["متن", "کیف", "مخاطب", "عکس"],
+                ["فیلم", "صدا", "موزیک", "بازی"],
+                ["استیکر", "فایل", "اینلاین", "سلفی"],
+            ],
+        )
+
+    def test_lock_buttons_use_filled_and_empty_stars_without_status_words(self):
+        settings = {field: 0 for field in bot2_app.LOCK_ACTION_FIELDS.values()}
+        settings["lock_link_action"] = 1
+        markup = bot2_app.lock_page_keyboard(1, settings)
+        labels = [button.text for button in buttons(markup)]
+        self.assertIn("★", labels[0])
+        self.assertIn("قفل لینک", labels[0])
+        self.assertIn("حذف پیام", labels[0])
+        self.assertIn("☆", labels[1])
+        self.assertNotIn("فعال", " ".join(labels))
+        self.assertNotIn("غیرفعال", " ".join(labels))
+        self.assertEqual(buttons(markup)[-2].callback_data, "panel:settings")
+        self.assertEqual(buttons(markup)[-1].callback_data, "lock:page:2")
+
+    def test_page_five_has_no_next_button(self):
+        markup = bot2_app.lock_page_keyboard(5, {})
+        callbacks = [button.callback_data for button in buttons(markup)]
+        self.assertIn("lock:page:4", callbacks)
+        self.assertIn("panel:settings", callbacks)
+        self.assertFalse(any(value == "lock:page:6" for value in callbacks))
+
+    def test_action_selector_has_all_five_actions(self):
+        markup = bot2_app.lock_action_keyboard("link", 1)
+        callbacks = [button.callback_data for button in buttons(markup)]
+        self.assertEqual(
+            callbacks[:5],
+            [
+                "lock:select:link:0:1",
+                "lock:select:link:1:1",
+                "lock:select:link:2:1",
+                "lock:select:link:3:1",
+                "lock:select:link:4:1",
+            ],
+        )
+        self.assertEqual(callbacks[-1], "lock:page:1")
+
+    def test_matching_returns_specific_and_broad_categories(self):
+        matches = bot2_app.message_lock_matches(fake_message(text="سلام https://t.me/example"), "سلام https://t.me/example")
+        self.assertIn("link", matches)
+        self.assertIn("persian", matches)
+        self.assertIn("english", matches)
+        self.assertIn("text", matches)
+
+    def test_profanity_matching_avoids_common_word_false_positive(self):
+        self.assertNotIn("profanity", bot2_app.message_lock_matches(fake_message(text="کسی"), "کسی"))
+        self.assertIn("profanity", bot2_app.message_lock_matches(fake_message(text="کصکش"), "کصکش"))
+
+    def test_each_message_media_type_has_a_lock_match(self):
+        cases = [
+            ({"forward_origin": object()}, "forward"),
+            ({"contact": object()}, "contact"),
+            ({"photo": [object()]}, "photo"),
+            ({"video": object()}, "video"),
+            ({"voice": object()}, "voice"),
+            ({"audio": object()}, "music"),
+            ({"game": object()}, "game"),
+            ({"sticker": object()}, "sticker"),
+            ({"document": object()}, "file"),
+            ({"via_bot": object()}, "inline"),
+            ({"video_note": object()}, "selfie"),
+            ({"location": object()}, "location"),
+        ]
+        for fields, expected in cases:
+            with self.subTest(expected=expected):
+                self.assertIn(expected, bot2_app.message_lock_matches(fake_message(**fields), ""))
+
+    def test_actions_are_saved_per_group_and_link_starts_on_delete(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "locks.sqlite3"
+            with patch.object(bot2_app, "DB_PATH", database):
+                bot2_app.init_db()
+                bot2_app.ensure_group(-100123, "test")
+                self.assertEqual(bot2_app.settings(-100123)["lock_link_action"], 1)
+                self.assertEqual(bot2_app.settings(-100123)["lock_forward_action"], 0)
+                bot2_app.set_lock_action(-100123, "forward", 4)
+                saved = bot2_app.settings(-100123)
+                self.assertEqual(saved["lock_forward_action"], 4)
+                self.assertEqual(saved["lock_forward"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

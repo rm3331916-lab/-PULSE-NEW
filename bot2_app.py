@@ -89,6 +89,110 @@ def db() -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     return conn
 
+LOCK_PAGES = (
+    (("link", "لینک"), ("forward", "فوروارد"), ("username", "یوزرنیم"), ("hashtag", "هشتگ")),
+    (("persian", "فارسی"), ("english", "انگلیسی"), ("profanity", "فحش"), ("location", "موقعیت"), ("emoji", "ایموجی")),
+    (("text", "متن"), ("wallet", "کیف"), ("contact", "مخاطب"), ("photo", "عکس")),
+    (("video", "فیلم"), ("voice", "صدا"), ("music", "موزیک"), ("game", "بازی")),
+    (("sticker", "استیکر"), ("file", "فایل"), ("inline", "اینلاین"), ("selfie", "سلفی")),
+)
+LOCK_ACTIONS = {
+    0: "غیرفعال",
+    1: "حذف پیام",
+    2: "مسدود کردن",
+    3: "اخطار",
+    4: "سکوت",
+}
+LOCK_ACTION_FIELDS = {key: f"lock_{key}_action" for page in LOCK_PAGES for key, _ in page}
+
+def lock_page_keyboard(page: int, current: dict) -> InlineKeyboardMarkup:
+    page = max(1, min(5, int(page)))
+    rows = []
+    for key, label in LOCK_PAGES[page - 1]:
+        action = int(current.get(LOCK_ACTION_FIELDS[key], 0) or 0)
+        suffix = f" : {LOCK_ACTIONS[action]}" if action else ""
+        title = f"{toggle(action)} قفل {label}{suffix}"
+        rows.append([InlineKeyboardButton(fancy_button_label(title), callback_data=f"lock:choose:{key}:{page}")])
+    navigation = []
+    previous = "panel:settings" if page == 1 else f"lock:page:{page - 1}"
+    navigation.append(InlineKeyboardButton(fancy_button_label("صفحه قبل"), callback_data=previous))
+    if page < 5:
+        navigation.append(InlineKeyboardButton(fancy_button_label("صفحه بعد"), callback_data=f"lock:page:{page + 1}"))
+    rows.append(navigation)
+    if page > 1:
+        rows.append([InlineKeyboardButton(fancy_button_label("تایید و برگشت"), callback_data="panel:settings")])
+    return InlineKeyboardMarkup(rows)
+
+def lock_action_keyboard(key: str, page: int) -> InlineKeyboardMarkup:
+    rows = [[InlineKeyboardButton(fancy_button_label(label), callback_data=f"lock:select:{key}:{action}:{page}")]
+            for action, label in LOCK_ACTIONS.items()]
+    rows.append([InlineKeyboardButton(fancy_button_label("بازگشت به قفل‌ها"), callback_data=f"lock:page:{page}")])
+    return InlineKeyboardMarkup(rows)
+
+def set_lock_action(chat_id: int, key: str, action: int) -> None:
+    if key not in LOCK_ACTION_FIELDS or action not in LOCK_ACTIONS:
+        return
+    ensure_group(chat_id)
+    field = LOCK_ACTION_FIELDS[key]
+    with db() as c:
+        c.execute(f"UPDATE group_settings SET {field}=?,updated_at=CURRENT_TIMESTAMP WHERE chat_id=?",
+                  (action, chat_id))
+        if key == "link":
+            c.execute("UPDATE group_settings SET lock_links=? WHERE chat_id=?", (int(action != 0), chat_id))
+        elif key == "forward":
+            c.execute("UPDATE group_settings SET lock_forward=? WHERE chat_id=?", (int(action != 0), chat_id))
+        c.commit()
+
+def message_lock_matches(msg, text: str) -> list[str]:
+    """Return all message categories that match, from most specific to broadest."""
+    matches = []
+    if msg.forward_origin is not None:
+        matches.append("forward")
+    entities = (msg.entities or []) + (msg.caption_entities or [])
+    if re.search(r"(?:https?://|t\.me/|www\.)", text, re.I) or any(
+        entity.type in (MessageEntity.URL, MessageEntity.TEXT_LINK) for entity in entities
+    ):
+        matches.append("link")
+    if re.search(r"(?<![\w])@[A-Za-z0-9_]{5,32}\b", text):
+        matches.append("username")
+    if re.search(r"#[\wآ-ی]+", text):
+        matches.append("hashtag")
+    if re.search(r"(?:کیف[\u200c ]?پول|wallet)", text, re.I) or getattr(msg, "invoice", None) is not None or getattr(msg, "successful_payment", None) is not None:
+        matches.append("wallet")
+    if getattr(msg, "location", None) is not None or getattr(msg, "venue", None) is not None:
+        matches.append("location")
+    if re.search(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]", text):
+        matches.append("emoji")
+    if re.search(r"(?<![\w])(?:کصکش|کص|کیر|جنده|حرومزاده)(?![\w])|(?<![A-Za-z])(?:fuck|shit|bitch)(?![A-Za-z])", text, re.I):
+        matches.append("profanity")
+    if getattr(msg, "contact", None) is not None:
+        matches.append("contact")
+    if getattr(msg, "photo", None):
+        matches.append("photo")
+    if getattr(msg, "video", None):
+        matches.append("video")
+    if getattr(msg, "voice", None):
+        matches.append("voice")
+    if getattr(msg, "audio", None):
+        matches.append("music")
+    if getattr(msg, "game", None) is not None:
+        matches.append("game")
+    if getattr(msg, "sticker", None) is not None:
+        matches.append("sticker")
+    if getattr(msg, "document", None) is not None:
+        matches.append("file")
+    if getattr(msg, "via_bot", None) is not None:
+        matches.append("inline")
+    if getattr(msg, "video_note", None) is not None:
+        matches.append("selfie")
+    if re.search(r"[آ-ی]", text):
+        matches.append("persian")
+    if re.search(r"[A-Za-z]", text):
+        matches.append("english")
+    if getattr(msg, "text", None) or getattr(msg, "caption", None):
+        matches.append("text")
+    return matches
+
 def init_db() -> None:
     with db() as c:
         c.executescript("""
@@ -147,6 +251,15 @@ def init_db() -> None:
             c.execute("ALTER TABLE group_settings ADD COLUMN bot_nickname TEXT NOT NULL DEFAULT ''")
         except sqlite3.OperationalError:
             pass
+        for field in LOCK_ACTION_FIELDS.values():
+            try:
+                c.execute(f"ALTER TABLE group_settings ADD COLUMN {field} INTEGER NOT NULL DEFAULT {1 if field == 'lock_link_action' else 0}")
+            except sqlite3.OperationalError:
+                pass
+        # Preserve the old binary link/forward settings as the delete-message action.
+        c.execute("UPDATE group_settings SET lock_link_action=1 WHERE lock_links=1 AND lock_link_action=0")
+        c.execute("UPDATE group_settings SET lock_links=1 WHERE lock_link_action=1")
+        c.execute("UPDATE group_settings SET lock_forward_action=1 WHERE lock_forward=1 AND lock_forward_action=0")
         c.commit()
 
 def ensure_group(chat_id: int, title: str = "") -> None:
@@ -173,6 +286,12 @@ def settings(chat_id: int) -> dict:
 def set_setting(chat_id: int, key: str, value: int) -> None:
     allowed = {"welcome", "lock_links", "lock_forward", "anti_flood", "anti_spam"}
     if key not in allowed:
+        return
+    if key == "lock_links":
+        set_lock_action(chat_id, "link", 1 if value else 0)
+        return
+    if key == "lock_forward":
+        set_lock_action(chat_id, "forward", 1 if value else 0)
         return
     ensure_group(chat_id)
     with db() as c:
@@ -746,15 +865,17 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
     elif section == "settings":
         text = panel_header("تنظیمات PULSE", update, "یکی از بخش‌های تنظیمات را انتخاب کن.")
         markup = settings_keyboard()
-    elif section in ("locks", "group_locks", "advanced_settings"):
+    elif section == "locks" or re.fullmatch(r"locks_[2-5]", section):
+        page = 1 if section == "locks" else int(section.rsplit("_", 1)[1])
+        text = panel_header(f"قفل ها | صفحه {page} از ۵", update, "برای انتخاب عملکرد هر قفل، دکمه آن را بزن.")
+        markup = lock_page_keyboard(page, s)
+    elif section in ("group_locks", "advanced_settings"):
         titles = {
-            "locks": "قفل ها",
             "group_locks": "قفل های گروه",
             "advanced_settings": "تنظیمات پیشرفته",
         }
         hints = {
-            "locks": "این بخش هنوز تنظیمات مستقل خود را دریافت نکرده است. گزینه‌های امنیتی موجود از بخش «امنیت و ضداسپم» قابل دسترسی‌اند.",
-            "group_locks": "تنظیمات قفل سراسری گروه هنوز در این پنل پیاده‌سازی نشده است؛ هیچ قفلی بدون انتخاب و تأیید شما فعال نمی‌شود.",
+            "group_locks": "این بخش جدا از قفل‌های پیام هنوز تنظیمات عملیاتی تعریف‌شده‌ای ندارد.",
             "advanced_settings": "گزینه‌های این بخش هنوز تعریف نشده‌اند و فعلاً تنظیمی در این صفحه تغییر نمی‌کند.",
         }
         text = panel_header(titles[section], update, hints[section])
@@ -876,7 +997,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         await q.edit_message_text(help_page_text(page, q.from_user), reply_markup=help_keyboard(page), parse_mode="HTML", disable_web_page_preview=True)
         return
     chat = q.message.chat if q.message else None
-    if data.startswith(("panel:", "toggle:", "stats:", "do:", "list:")) and chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
+    if data.startswith(("panel:", "toggle:", "stats:", "do:", "list:", "lock:")) and chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
         if not await is_group_installed(chat.id):
             await q.answer("ابتدا سازنده باید دستور نصب را اجرا و اشتراک را فعال کند.", show_alert=True)
             return
@@ -892,6 +1013,40 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             await q.answer("برای استفاده از پنل، ابتدا عضو کانال رسمی PULSE شو.", show_alert=True)
             if q.message:
                 await q.message.reply_text("عضویت در کانال برای اجرای دستورات مدیریتی الزامی است.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("عضویت در کانال PULSE", url=CHANNEL_JOIN_URL)]]))
+            return
+    if data.startswith("lock:"):
+        if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+            await q.answer("این بخش فقط داخل گروه قابل استفاده است.", show_alert=True)
+            return
+        parts = data.split(":")
+        try:
+            if parts[1] == "page" and len(parts) == 3:
+                page = max(1, min(5, int(parts[2])))
+                section = "locks" if page == 1 else f"locks_{page}"
+                fake = Update(update.update_id, callback_query=q)
+                await show_panel(fake, context, section)
+                return
+            if parts[1] == "choose" and len(parts) == 4:
+                key, page = parts[2], max(1, min(5, int(parts[3])))
+                if key not in LOCK_ACTION_FIELDS or not any(k == key for k, _ in LOCK_PAGES[page - 1]):
+                    raise ValueError
+                label = next(label for k, label in LOCK_PAGES[page - 1] if k == key)
+                await q.edit_message_text(
+                    panel_header(f"قفل {label}", Update(update.update_id, callback_query=q), "عملکرد موردنظر را انتخاب کن."),
+                    reply_markup=lock_action_keyboard(key, page), parse_mode="HTML",
+                )
+                return
+            if parts[1] == "select" and len(parts) == 5:
+                key, action, page = parts[2], int(parts[3]), max(1, min(5, int(parts[4])))
+                if key not in LOCK_ACTION_FIELDS or action not in LOCK_ACTIONS or not any(k == key for k, _ in LOCK_PAGES[page - 1]):
+                    raise ValueError
+                set_lock_action(chat.id, key, action)
+                section = "locks" if page == 1 else f"locks_{page}"
+                fake = Update(update.update_id, callback_query=q)
+                await show_panel(fake, context, section)
+                return
+        except (ValueError, IndexError):
+            await q.answer("گزینه قفل نامعتبر است.", show_alert=True)
             return
     if data.startswith("list:"):
         action = data.split(":", 1)[1]
@@ -1314,23 +1469,25 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
     while q and now-q[0] > FLOOD_WINDOW:
         q.popleft()
     reason: Optional[str] = None
-    if s.get("anti_flood",1) and len(q) >= FLOOD_LIMIT:
-        reason = "flood"
-    if not reason and s.get("lock_links",0) and re.search(r"(?:https?://|t\.me/|www\.)", text, re.I):
-        reason = "link"
-    if not reason and s.get("lock_forward",0) and (msg.forward_origin is not None):
-        reason = "forward"
+    action = 0
+    for lock_key in message_lock_matches(msg, text):
+        selected_action = int(s.get(LOCK_ACTION_FIELDS[lock_key], 0) or 0)
+        if selected_action:
+            reason, action = lock_key, selected_action
+            break
+    if not reason and s.get("anti_flood",1) and len(q) >= FLOOD_LIMIT:
+        reason, action = "flood", 1
     if not reason and s.get("anti_spam",1):
         lowered = text.casefold()
         if any(p.search(lowered) for p in SPAM_PATTERNS):
-            reason = "spam"
+            reason, action = "spam", 1
         else:
             repeats = REPEAT_ACTIVITY[key]
             if text.strip():
                 repeats.append(re.sub(r"\s+"," ",lowered)[:180])
                 while len(repeats)>4: repeats.popleft()
                 if len(repeats)>=4 and len(set(repeats))==1:
-                    reason = "repeat"
+                    reason, action = "repeat", 1
     if not reason:
         # Exact keyword filters are local lookups and never call AI.
         if text:
@@ -1345,14 +1502,27 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
         await msg.delete()
         with db() as c:
             c.execute("UPDATE activity SET deleted=deleted+1 WHERE chat_id=?", (chat.id,)); c.commit()
-    except (Forbidden, BadRequest) as e:
-        LOG.warning("Could not delete suspected %s message in %s: %s", reason, chat.id, e)
-        return
-    except TelegramError as e:
-        LOG.warning("Delete failed: %s", e)
-        return
-    # Flood mute is optional and short; do not ban automatically.
-    if reason == "flood":
+    except TelegramError as exc:
+        LOG.warning("Could not delete message for %s in %s: %s", reason, chat.id, exc)
+    try:
+        if action == 2:
+            await context.bot.ban_chat_member(chat.id, user.id)
+        elif action == 3:
+            with db() as c:
+                c.execute("INSERT INTO warnings(chat_id,user_id,count) VALUES(?,?,1) "
+                          "ON CONFLICT(chat_id,user_id) DO UPDATE SET count=count+1", (chat.id, user.id))
+                row = c.execute("SELECT count FROM warnings WHERE chat_id=? AND user_id=?", (chat.id, user.id)).fetchone()
+                c.commit()
+            await context.bot.send_message(chat.id, f"برای {html.escape(user.full_name or 'کاربر')} اخطار ثبت شد. تعداد: {row['count']}", parse_mode="HTML")
+        elif action == 4:
+            minutes = FLOOD_MUTE_MINUTES if reason == "flood" else 10
+            until = datetime.now(timezone.utc) + timedelta(minutes=minutes)
+            await context.bot.restrict_chat_member(chat.id, user.id,
+                permissions=ChatPermissions(can_send_messages=False), until_date=until)
+    except TelegramError as exc:
+        LOG.warning("Moderation action %s failed for %s in %s: %s", action, user.id, chat.id, exc)
+    # The legacy anti-flood rule still applies its short mute after deleting the message.
+    if reason == "flood" and action == 1:
         try:
             until = datetime.now(timezone.utc)+timedelta(minutes=FLOOD_MUTE_MINUTES)
             await context.bot.restrict_chat_member(chat.id,user.id,
