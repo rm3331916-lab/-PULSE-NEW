@@ -3267,8 +3267,17 @@ async def post_init(app: Application) -> None:
     digits and underscores, so Persian commands are implemented as ordinary
     Persian text messages instead of invalid slash commands.
     """
-    await app.bot.set_my_commands([], scope=BotCommandScopeDefault())
-    await app.bot.set_my_commands([], scope=BotCommandScopeAllGroupChats())
+    # Command-menu cleanup is cosmetic. A temporary Telegram API timeout here
+    # must never prevent the bot from starting and entering polling.
+    for scope in (BotCommandScopeDefault(), BotCommandScopeAllGroupChats()):
+        try:
+            await app.bot.set_my_commands([], scope=scope)
+        except TelegramError as exc:
+            LOG.warning(
+                "Could not clear Telegram command menu for scope %s; continuing startup: %s",
+                type(scope).__name__,
+                exc,
+            )
 
 
 async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
