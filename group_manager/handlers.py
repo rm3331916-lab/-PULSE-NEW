@@ -207,3 +207,6 @@ def register_handlers(application: Application) -> None:
     }
     for name, callback in commands.items():
         application.add_handler(CommandHandler(name, callback))
+
+    from username_lock import register_username_lock
+    register_username_lock(application)
