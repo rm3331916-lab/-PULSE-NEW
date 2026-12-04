@@ -13,7 +13,6 @@ from pulse.games.truth_dare import register_handlers as register_truth_dare_hand
 from pulse.handlers.admin import group_id_command
 from bot2_app import post_init as register_group_commands
 from bot2_app import register_handlers as register_group_handlers
-from group_manager.username_lock import register_username_lock
 
 logging.basicConfig(
     level=logging.INFO,
@@ -66,7 +65,6 @@ def main() -> None:
     register_group_handlers(application)
     register_voice_handlers(application)
     register_truth_dare_handlers(application)
-    register_username_lock(application)
     application.add_handler(CommandHandler("groupid", group_id_command))
 
     logger.info("PULSE starting with group management, games, and optional voice")
