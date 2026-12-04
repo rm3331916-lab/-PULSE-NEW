@@ -21,7 +21,6 @@ from pulse.user_intelligence import (
     member_statistics, active_members, member_topics,
 )
 from pulse.games.truth_dare import truthdare_command
-from pulse.voice.handlers import voice_test_command, voice_stop_command
 
 from telegram import (
     Update, InlineKeyboardButton, InlineKeyboardMarkup, BotCommand, MessageEntity,
@@ -69,7 +68,7 @@ PERSIAN_COMMAND_ALIASES = {
     "شناسایی عضو": "member_report", "پرونده عضو": "member_report", "گزارش عضو": "member_report",
     "بررسی عضو": "suspicious_member_check", "آمار اعضا": "member_statistics",
     "اعضای فعال": "active_members", "تحلیل پیام": "member_topics",
-    "حقیقت و جرأت": "truthdare", "آزمایش صدا": "voicetest", "توقف صدا": "voicestop",
+    "حقیقت و جرأت": "truthdare",
 }
 
 def fancy_button_label(text: str) -> str:
@@ -1036,7 +1035,7 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
         text = panel_header("DIGIANTI", update, "این بخش در نسخه فعلی هنوز قابلیت عملیاتی تعریف‌شده‌ای ندارد.")
         markup = panel_footer([])
     elif section == "speaker_fun":
-        text = panel_header("سخنگو و فان", update, "برای آزمایش صدا از /voicetest و برای توقف از /voicestop استفاده کن. وضعیت اتصال حساب صوتی به‌صورت جداگانه بررسی می‌شود.")
+        text = panel_header("سرگرمی", update, "بازی‌ها و امکانات سرگرمی ربات از این بخش در دسترس هستند.")
         markup = panel_footer([])
     elif section == "owner":
         if not owner:
@@ -1888,8 +1887,7 @@ async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE)
         "member_report": member_report, "suspicious_member_check": suspicious_member_check,
         "member_statistics": member_statistics, "active_members": active_members,
         "member_topics": member_topics,
-        "truthdare": truthdare_command, "voicetest": voice_test_command,
-        "voicestop": voice_stop_command,
+        "truthdare": truthdare_command,
     }
     callback = callbacks.get(command_name)
     if callback:
