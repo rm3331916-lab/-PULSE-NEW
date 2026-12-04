@@ -162,12 +162,35 @@ def message_lock_matches(msg, text: str) -> list[str]:
     # do not always provide entities consistently.
     mention_types = {MessageEntity.MENTION, MessageEntity.TEXT_MENTION}
     has_username_entity = any(entity.type in mention_types for entity in entities)
+
+    # A Telegram profile can also arrive as a clickable text URL rather than
+    # a visible @username. Detect profile links in both entity.url and raw URL
+    # text; do not treat invite links (t.me/+...) as usernames.
+    telegram_profile_link = re.compile(
+        r"(?i)(?:https?://)?(?:www\\.)?(?:t\\.me|telegram\\.me)/"
+        r"[A-Za-z][A-Za-z0-9_]{4,31}(?:[/?#]|$)"
+    )
+    telegram_resolve_link = re.compile(
+        r"(?i)tg://resolve\\?[^\\s]*domain=[A-Za-z][A-Za-z0-9_]{4,31}(?:&|$)"
+    )
+    has_username_link = any(
+        entity.type == MessageEntity.TEXT_LINK
+        and (
+            telegram_profile_link.search(entity.url or "")
+            or telegram_resolve_link.search(entity.url or "")
+        )
+        for entity in entities
+    ) or bool(
+        telegram_profile_link.search(text or "")
+        or telegram_resolve_link.search(text or "")
+    )
+
     has_username_text = re.search(
         r"(?<![A-Za-z0-9_])@[A-Za-z0-9_]{5,32}(?![A-Za-z0-9_])",
         text or "",
         re.ASCII,
     ) is not None
-    if has_username_entity or has_username_text:
+    if has_username_entity or has_username_text or has_username_link:
         matches.append("username")
     if re.search(r"#[\wآ-ی]+", text):
         matches.append("hashtag")
