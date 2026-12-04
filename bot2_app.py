@@ -209,9 +209,12 @@ def message_lock_matches(msg, text: str) -> list[str]:
         or telegram_resolve_link.search(text or "")
     )
 
+    # Strip invisible formatting characters sometimes inserted by mobile
+    # keyboards/copy-paste, then scan both ordinary text and captions.
+    username_scan_text = re.sub(r"[\\u200b\\u200c\\u200d\\ufeff\\u2066-\\u2069]", "", text or "")
     has_username_text = re.search(
-        r"(?<![A-Za-z0-9_])@[A-Za-z0-9_]{5,32}(?![A-Za-z0-9_])",
-        text or "",
+        r"(?<![A-Za-z0-9_@])@[A-Za-z][A-Za-z0-9_]{4,31}(?![A-Za-z0-9_])",
+        username_scan_text,
         re.ASCII,
     ) is not None
 
@@ -1692,6 +1695,11 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
     if "username" in matched_locks:
         matched_locks = ["username"] + [key for key in matched_locks if key != "username"]
     reason, action = select_message_lock_action(matched_locks, s)
+    if "username" in matched_locks and not reason:
+        LOG.warning(
+            "Username detected but username lock is disabled in chat=%s (configured_action=%s)",
+            chat.id, s.get("lock_username_action", 0),
+        )
     if reason:
         LOG.info(
             "Moderation matched chat=%s user=%s reason=%s action=%s",
