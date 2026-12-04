@@ -621,6 +621,12 @@ def init_db() -> None:
             requested_by INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY(chat_id,user_id)
         );
+        CREATE TABLE IF NOT EXISTS bot_admin_permissions(
+            chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
+            permissions_json TEXT NOT NULL DEFAULT '{}',
+            updated_by INTEGER NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY(chat_id,user_id)
+        );
         CREATE INDEX IF NOT EXISTS idx_daily_activity_date
             ON daily_user_activity(chat_id,activity_date);
         """)
@@ -731,6 +737,108 @@ ADMIN_RIGHTS = (
     ("is_anonymous", "مدیریت ناشناس"),
 )
 
+BOT_PERMISSION_SECTIONS = (
+    ("settings", "تنظیمات"),
+    ("locks", "قفل‌ها"),
+    ("group_locks", "قفل‌های گروه"),
+    ("advanced_settings", "تنظیمات پیشرفته"),
+    ("force_join_settings", "عضویت اجباری"),
+    ("security", "امنیت و ضداسپم"),
+    ("members", "اعضا و فیلترها"),
+    ("stats", "گزارش و آمار"),
+    ("lists", "فهرست‌ها"),
+    ("subscription", "اشتراک"),
+)
+BOT_PERMISSION_LABELS = dict(BOT_PERMISSION_SECTIONS)
+
+def bot_permissions_for(chat_id: int, user_id: int) -> dict:
+    with db() as c:
+        row = c.execute(
+            "SELECT permissions_json FROM bot_admin_permissions WHERE chat_id=? AND user_id=?",
+            (chat_id, user_id),
+        ).fetchone()
+    try:
+        saved = json.loads(row["permissions_json"] or "{}") if row else {}
+    except (TypeError, ValueError):
+        saved = {}
+    return {key: bool(saved.get(key, False)) for key, _ in BOT_PERMISSION_SECTIONS}
+
+def bot_permission_keyboard(chat_id: int, user_id: int) -> InlineKeyboardMarkup:
+    permissions = bot_permissions_for(chat_id, user_id)
+    rows = []
+    for key, label in BOT_PERMISSION_SECTIONS:
+        state = "★" if permissions.get(key) else "☆"
+        rows.append([InlineKeyboardButton(
+            fancy_button_label(f"{state} {label}"),
+            callback_data=f"adminmgr:bottoggle:{user_id}:{key}",
+        )])
+    rows.append([InlineKeyboardButton(
+        fancy_button_label("بازگشت به مجوزهای تلگرام"),
+        callback_data=f"adminmgr:botback:{user_id}",
+    )])
+    return InlineKeyboardMarkup(rows)
+
+def panel_section_feature(section: str) -> str | None:
+    if section == "locks" or re.fullmatch(r"locks_[2-5]", section):
+        return "locks"
+    if section in ("advanced_settings", "advanced_settings_last"):
+        return "advanced_settings"
+    if section in ("lists_1", "lists_2"):
+        return "lists"
+    if section in ("core_permissions",):
+        return "settings"
+    if section in ("admin_permissions", "admins"):
+        return "admin_management"
+    if section in BOT_PERMISSION_LABELS:
+        return section
+    return None
+
+def command_bot_feature(update: Update) -> str | None:
+    message = update.effective_message
+    raw = (message.text or "").strip() if message else ""
+    if not raw:
+        return None
+    resolved = resolve_text_alias(raw)
+    command = resolved[0] if resolved else raw.split(maxsplit=1)[0].split("@", 1)[0].lstrip("/").casefold()
+    mapping = {
+        "settings": "settings",
+        "lock": "locks", "link_enable": "locks", "link_disable": "locks",
+        "username": "locks", "username_enable": "locks", "username_disable": "locks",
+        "photo_enable": "locks", "photo_disable": "locks", "gif_enable": "locks", "gif_disable": "locks",
+        "force_join_enable": "force_join_settings", "force_join_disable": "force_join_settings",
+        "bot_status_limited": "advanced_settings", "bot_status_blocked": "advanced_settings",
+        "forward_status_channel": "advanced_settings", "forward_status_user": "advanced_settings",
+        "forward_status_all": "advanced_settings",
+        "security": "security",
+        "filter": "members", "filters": "members", "unfilter": "members",
+        "member_report": "members", "suspicious_member_check": "members",
+        "member_statistics": "members", "active_members": "members", "member_topics": "members",
+        "warn": "group_locks", "mute": "group_locks", "unmute": "group_locks",
+        "ban": "group_locks", "unban": "group_locks", "kick": "group_locks",
+        "clearwarn": "group_locks", "list_mutes": "group_locks", "clear_mutes": "group_locks",
+        "list_bans": "group_locks", "clear_bans": "group_locks",
+        "list_warnings": "group_locks", "clear_warnings": "group_locks", "warning_config": "group_locks",
+        "welcome": "group_locks", "welcome_enable": "group_locks", "welcome_disable": "group_locks",
+        "welcome_set": "group_locks", "welcome_delete": "group_locks",
+        "report": "stats", "subscription": "subscription",
+    }
+    return mapping.get(command)
+
+async def bot_feature_allowed(chat_id: int, user_id: int, feature: str, bot) -> bool:
+    if is_owner(user_id):
+        return True
+    try:
+        member = await bot.get_chat_member(chat_id, user_id)
+    except TelegramError:
+        return False
+    if member.status == ChatMemberStatus.CREATOR or str(member.status) == "creator":
+        return True
+    if member.status != ChatMemberStatus.ADMINISTRATOR:
+        return False
+    if feature == "admin_management":
+        return False
+    return bool(bot_permissions_for(chat_id, user_id).get(feature, False))
+
 def admin_rights_keyboard(chat_id: int, user_id: int, rights: dict) -> InlineKeyboardMarkup:
     rows, row = [], []
     for key, label in ADMIN_RIGHTS:
@@ -741,6 +849,7 @@ def admin_rights_keyboard(chat_id: int, user_id: int, rights: dict) -> InlineKey
             row = []
     if row:
         rows.append(row)
+    rows.append([InlineKeyboardButton(fancy_button_label("دسترسی‌های ربات"), callback_data=f"adminmgr:botmenu:{user_id}")])
     rows.append([InlineKeyboardButton(fancy_button_label("تأیید و برگشت"), callback_data=f"adminmgr:confirm:{user_id}")])
     rows.append([InlineKeyboardButton(fancy_button_label("لغو"), callback_data=f"adminmgr:cancel:{user_id}")])
     return InlineKeyboardMarkup(rows)
@@ -931,6 +1040,11 @@ async def require_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> b
     if not await is_channel_member(user.id, context.bot):
         if message:
             await channel_join_prompt(message)
+        return False
+    feature = command_bot_feature(update)
+    if feature and not await bot_feature_allowed(chat.id, user.id, feature, context.bot):
+        if message:
+            await message.reply_text("برای استفاده از این بخش، مالک گروه باید دسترسی مربوط به آن را در «دسترسی‌های ربات» برایت روشن کند.")
         return False
     return True
 
@@ -1712,7 +1826,6 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
             "ارتقا، تنظیم مجوز و عزل مدیر فقط توسط مالک گروه یا سازنده ربات انجام می‌شود. برای انتخاب هدف، دستور را روی پیام همان کاربر ریپلای کن.")
         markup = panel_footer([
             [InlineKeyboardButton(fancy_button_label("پیکربندی مدیران"), callback_data="adminmgr:roster")],
-            [InlineKeyboardButton(fancy_button_label("راهنمای دسترسی ربات"), callback_data="do:permissions")],
         ])
     elif section == "members":
         text = panel_header("اعضا و فیلترها", update)
@@ -1802,6 +1915,74 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             await q.answer("فقط مالک گروه یا سازنده ربات اجازه این عملیات را دارد.", show_alert=True)
             return
         parts = data.split(":")
+        if parts[1] == "botmenu" and len(parts) == 3:
+            try:
+                target_id = int(parts[2])
+                target = await context.bot.get_chat_member(chat.id, target_id)
+            except (ValueError, TelegramError):
+                await q.answer("مدیر موردنظر پیدا نشد.", show_alert=True)
+                return
+            if target.status != ChatMemberStatus.ADMINISTRATOR:
+                await q.answer("ابتدا باید این کاربر مدیر گروه باشد.", show_alert=True)
+                return
+            await q.edit_message_text(
+                f'<b>دسترسی‌های ربات</b>\nمدیر: <a href="tg://user?id={target_id}">{html.escape(target.user.full_name or str(target_id))}</a>\n\nهر گزینه فقط دسترسی همان بخش از پنل ربات را کنترل می‌کند.',
+                reply_markup=bot_permission_keyboard(chat.id, target_id),
+                parse_mode="HTML",
+            )
+            return
+        if parts[1] == "bottoggle" and len(parts) == 4:
+            try:
+                target_id = int(parts[2])
+            except ValueError:
+                await q.answer("شناسه مدیر نامعتبر است.", show_alert=True)
+                return
+            key = parts[3]
+            if key not in BOT_PERMISSION_LABELS:
+                await q.answer("بخش انتخاب‌شده معتبر نیست.", show_alert=True)
+                return
+            try:
+                target = await context.bot.get_chat_member(chat.id, target_id)
+            except TelegramError:
+                await q.answer("وضعیت مدیر قابل بررسی نیست.", show_alert=True)
+                return
+            if target.status != ChatMemberStatus.ADMINISTRATOR:
+                await q.answer("این کاربر دیگر مدیر گروه نیست.", show_alert=True)
+                return
+            permissions = bot_permissions_for(chat.id, target_id)
+            permissions[key] = not permissions.get(key, False)
+            with db() as c:
+                c.execute(
+                    "INSERT INTO bot_admin_permissions(chat_id,user_id,permissions_json,updated_by) VALUES(?,?,?,?) "
+                    "ON CONFLICT(chat_id,user_id) DO UPDATE SET permissions_json=excluded.permissions_json,updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP",
+                    (chat.id, target_id, json.dumps(permissions, ensure_ascii=False), q.from_user.id),
+                )
+                c.commit()
+            await q.edit_message_reply_markup(reply_markup=bot_permission_keyboard(chat.id, target_id))
+            return
+        if parts[1] == "botback" and len(parts) == 3:
+            try:
+                target_id = int(parts[2])
+            except ValueError:
+                await q.answer("شناسه مدیر نامعتبر است.", show_alert=True)
+                return
+            with db() as c:
+                pending_back = c.execute(
+                    "SELECT rights_json FROM pending_admin_changes WHERE chat_id=? AND user_id=? AND requested_by=?",
+                    (chat.id, target_id, q.from_user.id),
+                ).fetchone()
+            if not pending_back:
+                await q.edit_message_text("دسترسی‌های ربات ذخیره شد.", reply_markup=panel_footer([]))
+                return
+            try:
+                rights_back = json.loads(pending_back["rights_json"] or "{}")
+            except (TypeError, ValueError):
+                rights_back = {}
+            await q.edit_message_text(
+                "مجوزهای تلگرام را جداگانه تنظیم کن:",
+                reply_markup=admin_rights_keyboard(chat.id, target_id, rights_back),
+            )
+            return
         if parts[1] == "roster":
             with db() as c:
                 rows = c.execute("SELECT user_id FROM bot_managed_admins WHERE chat_id=? ORDER BY lower(full_name),user_id", (chat.id,)).fetchall()
@@ -1924,7 +2105,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         await q.edit_message_text(help_page_text(page, q.from_user), reply_markup=help_keyboard(page), parse_mode="HTML", disable_web_page_preview=True)
         return
     chat = q.message.chat if q.message else None
-    if data.startswith(("panel:", "toggle:", "stats:", "do:", "list:", "lock:", "forcejoin:")) and chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
+    if data.startswith(("panel:", "toggle:", "stats:", "do:", "list:", "lock:", "forcejoin:", "botstatus:", "forwardstatus:")) and chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
         if not await is_group_installed(chat.id):
             await q.answer("ابتدا سازنده باید دستور نصب را اجرا و اشتراک را فعال کند.", show_alert=True)
             return
@@ -1943,6 +2124,27 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             await q.answer("برای استفاده از پنل، ابتدا عضو کانال رسمی PULSE شو.", show_alert=True)
             if q.message:
                 await q.message.reply_text("عضویت در کانال برای اجرای دستورات مدیریتی الزامی است.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("عضویت در کانال PULSE", url=CHANNEL_JOIN_URL)]]))
+            return
+        required_feature = None
+        if data.startswith("panel:"):
+            required_feature = panel_section_feature(data.split(":", 1)[1])
+        elif data.startswith("lock:"):
+            required_feature = "locks"
+        elif data.startswith("forcejoin:"):
+            required_feature = "force_join_settings"
+        elif data.startswith(("botstatus:", "forwardstatus:")):
+            required_feature = "advanced_settings"
+        elif data.startswith("toggle:"):
+            required_feature = "security"
+        elif data.startswith("stats:"):
+            required_feature = "stats"
+        elif data.startswith("list:"):
+            required_feature = "lists"
+        elif data.startswith("do:"):
+            action_name = data.split(":", 1)[1]
+            required_feature = "members" if action_name == "filters" else ("admin_management" if action_name == "admins" else None)
+        if required_feature and not await bot_feature_allowed(chat.id, q.from_user.id, required_feature, context.bot):
+            await q.answer("مالک گروه دسترسی این بخش را برایت فعال نکرده است.", show_alert=True)
             return
     if data.startswith("lock:"):
         if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
