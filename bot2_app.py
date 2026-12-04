@@ -70,7 +70,7 @@ PERSIAN_COMMAND_ALIASES = {
     "اشتراک": "subscription", "اتصال": "ping", "شناسه": "id",
     "شناسه گروه": "id", "آیدی": "id", "آمار کاربر": "id",
     "قفل لینک": "link_enable", "بازکردن لینک": "link_disable", "باز کردن لینک": "link_disable", "غیرفعال کردن قفل لینک": "link_disable",
-    "قفل یوزرنیم": "username_enable", "قفل_یوزرنیم": "username_enable", "قفل گیف": "gif_enable", "بازکردن گیف": "gif_disable", "باز کردن گیف": "gif_disable", "قفل عکس": "photo_enable", "بازکردن عکس": "photo_disable", "باز کردن عکس": "photo_disable",
+    "قفل یوزرنیم": "username_enable", "قفل_یوزرنیم": "username_enable", "قفل گیف": "gif_enable", "بازکردن گیف": "gif_disable", "باز کردن گیف": "gif_disable", "قفل استیکر": "sticker_enable", "بازکردن استیکر": "sticker_disable", "باز کردن استیکر": "sticker_disable", "قفل عکس": "photo_enable", "بازکردن عکس": "photo_disable", "باز کردن عکس": "photo_disable",
     "عضویت اجباری غیرفعال": "force_join_disable", "عضویت اجباری": "force_join_enable",
     "عضویت چت": "force_join_enable", "عضویت لینک": "force_join_enable", "عضویت فوروارد": "force_join_enable",
     "عضویت عکس": "force_join_enable", "عضویت فیلم": "force_join_enable", "عضویت گیف": "force_join_enable",
@@ -809,6 +809,7 @@ def command_bot_feature(update: Update) -> str | None:
         "lock": "locks", "link_enable": "locks", "link_disable": "locks",
         "username": "locks", "username_enable": "locks", "username_disable": "locks",
         "photo_enable": "locks", "photo_disable": "locks", "gif_enable": "locks", "gif_disable": "locks",
+        "sticker_enable": "locks", "sticker_disable": "locks",
         "force_join_enable": "force_join_settings", "force_join_disable": "force_join_settings",
         "bot_status_limited": "advanced_settings", "bot_status_blocked": "advanced_settings",
         "forward_status_channel": "advanced_settings", "forward_status_user": "advanced_settings",
@@ -1173,6 +1174,7 @@ HELP_PAGES = [
     ("قفل لینک", "با فعال‌سازی قفل لینک، پیام‌های دارای لینک معمولی یا هایپرلینک حذف یا طبق اقدام انتخاب‌شده مدیریت می‌شوند.\n\nنمونه مشابه: https://t.me/go\n\nدستورها:\n• قفل لینک — فعال‌سازی قفل با حالت پیش‌فرض حذف پیام\n• بازکردن لینک (یا باز کردن لینک) — غیرفعال‌سازی قفل\n\nتنظیم نوع برخورد: از مسیر تنظیمات ← قفل‌ها، روی قفل لینک بزن و یکی از حالت‌های حذف پیام، مسدودکردن، اخطار یا سکوت را انتخاب کن. این انتخاب برای پیام‌های دارای لینک اجرا می‌شود.\n\nسطح دسترسی: مدیران مجاز.\nموقعیت در فهرست: تنظیمات ← قفل چندوضعیتی ← صفحه اول.\nامتیاز دستور: ⭐️⭐️⭐️⭐️⭐️."),
     ("قفل یوزرنیم", "قفل یوزرنیم برای حذف پیام‌های حاوی تگ و منشن کانال یا کاربر مانند @username است.\n\nدستورها:\n• قفل یوزرنیم — فعال‌کردن قفل و حذف پیام‌های دارای یوزرنیم/منشن\n• باز کردن یوزرنیم (یا بازکردن یوزرنیم) — غیرفعال‌کردن این قفل\n\nسطح دسترسی: مدیران مجاز.\nموقعیت در فهرست: تنظیمات ← قفل‌ها ← صفحه اول.\nامتیاز دستور: ⭐️⭐️⭐️."),
     ("قفل گیف", "┈┅┅━┃اطلاعات مهم┃━┅┅┈\n\n💡 توضیحات ├با فعال سازی قفل گیف تمامی پیام ها حاوی گیف ، حذف خواهند شد.\n\n📝 نمونه مشابه ├تصاویر با فرمت gif و انیمیشن‌های گیف تلگرام\n\n🧑‍💻 سطح دسترسی ├مدیران مجاز\n\n┈┅┅━┃دستورات┃━┅┅┈\n\n🔓 فعال سازی دستور :\n\n⅏ قفل گیف\n\n🔓 غیرفعال سازی دستور :\n\n⅏ بازکردن گیف\n\n┈┅┅━┃دانستنی┃━┅┅┈\n\n📌موقعیت در فهرست ◄ تنظیمات › قفل چند وضعیت › صفحه سوم\n\n🏅امتیاز دستور ◄ ⭐️⭐️⭐️⭐️"),
+    ("قفل استیکر", "┈┅┅━┃اطلاعات مهم┃━┅┅┈\n\n💡 توضیحات ├با فعال سازی قفل استیکر تمامی پیام های حاوی استیکر ثابت یا متحرک، مطابق حالت انتخاب شده در تنظیمات قفل‌ها مدیریت می‌شوند.\n\n📝 نمونه مشابه ├استیکرهای ثابت با فرمت webp و استیکرهای متحرک با فرمت tgs\n\n👨‍💼 سطح دسترسی ├مدیران مجاز\n\n┈┅┅━┃دستورات┃━┅┅┈\n\n🔐 فعال سازی دستور :\n\n⅏ قفل استیکر\n\n🔓 غیرفعال سازی دستور :\n\n⅏ بازکردن استیکر\n\n┈┅┅━┃دانستنی┃━┅┅┈\n\n📌موقعیت در فهرست ◄ تنظیمات › قفل چند وضعیت › صفحه پنجم\n\n🏅امتیاز دستور ◄ ⭐️⭐️⭐️⭐️"),
     ("قفل عکس", "┈┅┅━┃اطلاعات مهم┃━┅┅┈\n\n💡 توضیحات ├با فعال سازی قفل عکس تمامی پیام ها حاوی عکس ، حذف خواهند شد.\n\n📝 نمونه مشابه ├تمامی فرمت های عکس مثل jpg یا png و..\n\n🧑‍💻 سطح دسترسی ├مدیران مجاز\n\n┈┅┅━┃دستورات┃━┅┅┈\n\n🔓 فعال سازی دستور :\n\n⅏ قفل عکس\n\n🔓 غیرفعال سازی دستور :\n\n⅏ بازکردن عکس\n\n┈┅┅━┃دانستنی┃━┅┅┈\n\n🗺موقعیت در فهرست ◄ تنظیمات › قفل چند وضعیت › صفحه سوم\n\n🥇امتیاز دستور ◄ ⭐️⭐️⭐️⭐️"),
     ("خوشامدگویی و فیلتر", "مدیریت خوشامدگویی اعضای تازه‌وارد:\n• خوشامدگویی فعال — روشن‌کردن پیام ورود\n• خوشامدگویی غیرفعال — خاموش‌کردن پیام ورود\n• تنظیم خوشامدگویی متن شما — ذخیره پیام متنی؛ برای چند متن تصادفی، هر متن را در یک خط جداگانه بنویس یا با || جدا کن.\n• تنظیم خوشامدگویی با ریپلای به رسانه و نوشتن کپشن — ذخیره رسانه و کپشن آن\n• حذف خوشامدگویی — پاک‌کردن متن و رسانه ذخیره‌شده\n\nمتغیرها: {groupname} نام گروه، {firstname} نام، {lastname} نام خانوادگی، {username} یوزرنیم، {grouprules} توضیحات/قوانین گروه، {grouplink} لینک گروه، {userid} شناسه عضو و {time} زمان.\nموقعیت در فهرست: مدیریت ← صفحه آخر؛ موقعیت در پاکسازی: صفحه دوم.\n\nساخت پاسخ خودکار:\nفیلتر کلمه | پاسخ\nمثال: فیلتر سلام | سلام، خوش اومدی!\nبرای دیدن فیلترها «فیلترها» و برای حذف «حذف فیلتر کلمه» را بفرست."),
     ("امنیت و تحلیل", "در پنل امنیت، دکمه‌های ضداسپم، ضدسیل، قفل لینک و قفل فوروارد را روشن یا خاموش کن؛ وضعیت روی خود دکمه دیده می‌شود.\n\nبرای تحلیل موضوعات پیام، روی پیام عضو پاسخ بده و «تحلیل پیام» را بفرست. این قابلیت فقط الگوهای قابل مشاهده را بررسی می‌کند و شخصیت یا هویت واقعی افراد را تشخیص نمی‌دهد."),
@@ -1507,6 +1509,35 @@ async def gif_lock_disable_command(update: Update, context: ContextTypes.DEFAULT
         return
     set_lock_action(chat.id, "gif", 0)
     await message.reply_text("قفل گیف غیرفعال شد.")
+
+
+async def sticker_lock_enable_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Enable sticker moderation with delete as its initial action."""
+    if not await require_admin(update, context):
+        return
+    chat, message = update.effective_chat, update.effective_message
+    if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP) or not message:
+        return
+    try:
+        bot_member = await context.bot.get_chat_member(chat.id, context.bot.id)
+    except TelegramError:
+        await message.reply_text("مجوز حذف پیام‌های ربات بررسی نشد؛ دسترسی ربات را بررسی کن.")
+        return
+    if bot_member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator") or not getattr(bot_member, "can_delete_messages", False):
+        await message.reply_text("برای فعال‌کردن قفل استیکر، ربات باید مجوز حذف پیام‌ها داشته باشد.")
+        return
+    set_lock_action(chat.id, "sticker", 1)
+    await message.reply_text("قفل استیکر فعال شد.")
+
+
+async def sticker_lock_disable_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await require_admin(update, context):
+        return
+    chat, message = update.effective_chat, update.effective_message
+    if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP) or not message:
+        return
+    set_lock_action(chat.id, "sticker", 0)
+    await message.reply_text("قفل استیکر غیرفعال شد.")
 
 
 def set_bot_status_mode(chat_id: int, mode: int) -> None:
@@ -3562,7 +3593,7 @@ async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE)
         "welcome_enable": welcome_enable_command, "welcome_disable": welcome_disable_command,
         "welcome_set": welcome_set_command, "welcome_delete": welcome_delete_command,
         "link_enable": link_lock_enable_command, "link_disable": link_lock_disable_command,
-        "username_enable": username_lock_enable_command, "username_disable": username_lock_disable_command, "gif_enable": gif_lock_enable_command, "gif_disable": gif_lock_disable_command, "photo_enable": photo_lock_enable_command, "photo_disable": photo_lock_disable_command,
+        "username_enable": username_lock_enable_command, "username_disable": username_lock_disable_command, "gif_enable": gif_lock_enable_command, "gif_disable": gif_lock_disable_command, "sticker_enable": sticker_lock_enable_command, "sticker_disable": sticker_lock_disable_command, "photo_enable": photo_lock_enable_command, "photo_disable": photo_lock_disable_command,
         "unmute": unmute_command, "ban": ban_command, "unban": unban_command,
         "kick": kick_command, "list_mutes": list_mutes_command, "clear_mutes": clear_mutes_command,
         "list_bans": list_bans_command, "clear_bans": clear_bans_command,
