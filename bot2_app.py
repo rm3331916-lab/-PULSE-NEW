@@ -59,6 +59,7 @@ PERSIAN_COMMAND_ALIASES = {
     "ادمین": "admin_panel", "تنظیم ادمین": "admin_panel", "افزودن مدیر": "admin_panel",
     "دسترسی مدیران": "admin_access", "دسترسی": "admin_access", "ویژه": "special_member", "تنظیم ویژه": "special_member", "لغو ویژه": "special_revoke",
     "حذف ادمین": "demote_admin", "حذف مدیر": "demote_admin", "promoteadmin": "admin_panel", "demoteadmin": "demote_admin",
+    "تگ": "tag", "tag": "tag",
     "مالک": "owner", "پشتیبانی": "support",
     "پاکسازی لیست سکوت": "clear_mutes", "لیست سکوت": "list_mutes",
     "پاکسازی لیست بن": "clear_bans", "لیست بن": "list_bans",
@@ -801,7 +802,7 @@ def command_bot_feature(update: Update) -> str | None:
         "force_join_enable": "configuration", "force_join_disable": "configuration",
         "bot_status_limited": "modes", "bot_status_blocked": "modes",
         "forward_status_channel": "modes", "forward_status_user": "modes", "forward_status_all": "modes",
-        "security": "security",
+        "security": "security", "tag": "tag",
         "filter": "filters", "filters": "filters", "unfilter": "filters",
         "member_report": "report_dm", "suspicious_member_check": "report_dm",
         "member_statistics": "report_dm", "active_members": "report_dm", "member_topics": "report_dm",
@@ -2188,6 +2189,9 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     data = q.data or ""
     if not data.startswith("install:plan:"):
         await q.answer()
+    if data.startswith("tag:"):
+        await tag_callback(update, context)
+        return
     if data.startswith("install:plan:"):
         chat = q.message.chat if q.message else None
         if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP) or not is_owner(q.from_user.id):
@@ -3762,7 +3766,139 @@ async def post_init(app: Application) -> None:
             )
 
 
-async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+
+TAG_CATEGORIES = {
+    "admins_all": "همه ادمین‌ها",
+    "admins_active": "ادمین‌های فعال",
+    "admins_inactive": "ادمین‌های غیرفعال",
+    "users_all": "همه کاربران",
+    "users_active": "کاربران فعال",
+    "users_inactive": "کاربران غیرفعال",
+    "users_new": "کاربران جدید",
+}
+
+def tag_category_keyboard() -> InlineKeyboardMarkup:
+    rows = [
+        [InlineKeyboardButton(fancy_button_label("همه ادمین‌ها"), callback_data="tag:admins_all"),
+         InlineKeyboardButton(fancy_button_label("ادمین‌های فعال"), callback_data="tag:admins_active")],
+        [InlineKeyboardButton(fancy_button_label("ادمین‌های غیرفعال"), callback_data="tag:admins_inactive")],
+        [InlineKeyboardButton(fancy_button_label("همه کاربران"), callback_data="tag:users_all")],
+        [InlineKeyboardButton(fancy_button_label("کاربران فعال"), callback_data="tag:users_active"),
+         InlineKeyboardButton(fancy_button_label("کاربران غیرفعال"), callback_data="tag:users_inactive")],
+        [InlineKeyboardButton(fancy_button_label("کاربران جدید"), callback_data="tag:users_new")],
+        [InlineKeyboardButton(fancy_button_label("لغو عملیات"), callback_data="tag:cancel")],
+    ]
+    return InlineKeyboardMarkup(rows)
+
+async def tag_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    chat, user, message = update.effective_chat, update.effective_user, update.effective_message
+    if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP) or not user or not message:
+        return
+    if not await is_group_admin(update, context):
+        return
+    if not await is_group_installed(chat.id):
+        await message.reply_text("ابتدا نصب ربات در گروه را فعال کن.")
+        return
+    if not await is_channel_member(user.id, context.bot):
+        await channel_join_prompt(message)
+        return
+    if not await bot_feature_allowed(chat.id, user.id, "tag", context.bot):
+        await message.reply_text(f"کاربر {html.escape(user.full_name or 'مدیر')}، دسترسی تگ برای شما غیرفعال است.")
+        return
+    await message.reply_text(
+        "لطفاً نوع کاربران را برای تگ شدن انتخاب نمایید:",
+        reply_markup=tag_category_keyboard(),
+    )
+
+def _tag_mentions(rows) -> list[str]:
+    mentions=[]
+    seen=set()
+    for row in rows:
+        try: uid=int(row["user_id"])
+        except (KeyError,TypeError,ValueError): continue
+        if uid in seen: continue
+        seen.add(uid)
+        name=html.escape((row["full_name"] or "کاربر").strip() or "کاربر")
+        mentions.append(f'<a href="tg://user?id={uid}">{name}</a>')
+    return mentions
+
+async def _tag_category_members(chat_id: int, category: str, bot) -> list[dict]:
+    cutoff=(datetime.now(timezone.utc)-timedelta(days=7)).isoformat()
+    with db() as c:
+        known=c.execute("SELECT user_id,full_name FROM seen_members WHERE chat_id=? ORDER BY full_name COLLATE NOCASE",(chat_id,)).fetchall()
+        recent_ids={int(r["user_id"]) for r in c.execute(
+            "SELECT DISTINCT user_id FROM daily_user_activity WHERE chat_id=? AND last_seen>=?",(chat_id,cutoff)
+        ).fetchall()}
+        new_ids={int(r["added_user_id"]) for r in c.execute(
+            "SELECT added_user_id FROM invited_members WHERE chat_id=? AND added_at>=?",(chat_id,cutoff)
+        ).fetchall()}
+    known_rows=[{"user_id":int(r["user_id"]),"full_name":r["full_name"] or "کاربر"} for r in known]
+    if category.startswith("admins_"):
+        admins=await bot.get_chat_administrators(chat_id)
+        rows=[{"user_id":m.user.id,"full_name":m.user.full_name or "مدیر"} for m in admins
+              if m.status in (ChatMemberStatus.ADMINISTRATOR,"creator") and not m.user.is_bot]
+        if category=="admins_active": rows=[r for r in rows if r["user_id"] in recent_ids]
+        elif category=="admins_inactive": rows=[r for r in rows if r["user_id"] not in recent_ids]
+        return rows
+    if category=="users_all": return known_rows
+    if category=="users_active": return [r for r in known_rows if r["user_id"] in recent_ids]
+    if category=="users_inactive": return [r for r in known_rows if r["user_id"] not in recent_ids]
+    if category=="users_new": return [r for r in known_rows if r["user_id"] in new_ids]
+    return []
+
+async def tag_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    q=update.callback_query
+    chat=q.message.chat if q.message else None
+    if not chat or chat.type not in (ChatType.GROUP,ChatType.SUPERGROUP):
+        await q.answer("این قابلیت فقط در گروه قابل استفاده است.",show_alert=True); return
+    if not await is_group_installed(chat.id):
+        await q.answer("نصب ربات در این گروه فعال نیست.",show_alert=True); return
+    try: member=await context.bot.get_chat_member(chat.id,q.from_user.id)
+    except TelegramError:
+        await q.answer("بررسی دسترسی شما ممکن نشد.",show_alert=True); return
+    if member.status not in (ChatMemberStatus.ADMINISTRATOR,"creator") and not is_owner(q.from_user.id):
+        await q.answer("فقط مدیران گروه می‌توانند از تگ استفاده کنند.",show_alert=True); return
+    if not await is_channel_member(q.from_user.id,context.bot):
+        await q.answer("ابتدا باید عضو کانال رسمی شوید.",show_alert=True); return
+    if not await bot_feature_allowed(chat.id,q.from_user.id,"tag",context.bot):
+        await q.answer("دسترسی تگ برای شما غیرفعال است.",show_alert=True); return
+    data=(q.data or "").split(":",1)[1]
+    if data=="cancel":
+        await q.edit_message_text("عملیات تگ لغو شد.")
+        return
+    if data not in TAG_CATEGORIES:
+        await q.answer("دسته‌بندی نامعتبر است.",show_alert=True); return
+    try:
+        rows=await _tag_category_members(chat.id,data,context.bot)
+    except TelegramError as exc:
+        LOG.warning("Could not build tag category %s for group %s: %s",data,chat.id,exc)
+        await q.edit_message_text("دریافت فهرست اعضا از تلگرام ممکن نشد. دوباره تلاش کن.")
+        return
+    mentions=_tag_mentions(rows)
+    if not mentions:
+        await q.edit_message_text(f"در دستهٔ «{TAG_CATEGORIES[data]}» کاربری برای تگ پیدا نشد.")
+        return
+    await q.edit_message_text(
+        f"دستهٔ «{TAG_CATEGORIES[data]}» انتخاب شد. تعداد: {persian_digits(len(mentions))}\nدر حال ارسال تگ‌ها..."
+    )
+    # Keep each Telegram message comfortably below the 4096-character limit.
+    chunks=[]
+    current=[]
+    for mention in mentions:
+        candidate="، ".join(current+[mention])
+        if len(candidate)>3200 and current:
+            chunks.append(current); current=[mention]
+        else: current.append(mention)
+    if current: chunks.append(current)
+    for chunk in chunks:
+        try:
+            await context.bot.send_message(chat_id=chat.id,text="🔔 "+ "، ".join(chunk),parse_mode="HTML",disable_web_page_preview=True)
+        except TelegramError as exc:
+            LOG.warning("Could not send tag batch to group %s: %s",chat.id,exc)
+            await q.message.reply_text("ارسال بخشی از تگ‌ها با خطا روبه‌رو شد؛ دسترسی ارسال پیام ربات را بررسی کن.")
+            return
+
+async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None;
     message = update.effective_message
     if not message or not message.text:
         return
@@ -3776,7 +3912,7 @@ async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE)
         "force_join_enable": force_join_enable_command, "force_join_disable": force_join_disable_command,
         "bot_status_limited": bot_status_limited_command, "bot_status_blocked": bot_status_blocked_command,
         "forward_status_channel": forward_status_channel_command, "forward_status_user": forward_status_user_command, "forward_status_all": forward_status_all_command,
-        "panel": panel, "settings": settings_command, "username": username_lock_command, "security": security_command, "anti_betrayal": anti_betrayal_command,
+        "panel": panel, "settings": settings_command, "username": username_lock_command, "security": security_command, "anti_betrayal": anti_betrayal_command, "tag": tag_command,
         "admins": admins_command, "admin_panel": admin_panel_command, "demote_admin": demote_admin_command,
         "admin_access": admin_access_command, "special_member": special_member_command, "special_revoke": special_revoke_command,
         "owner": owner_command,
