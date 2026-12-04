@@ -1685,7 +1685,7 @@ async def admin_rights_callback(update: Update, context: ContextTypes.DEFAULT_TY
                           "ON CONFLICT(chat_id,user_id) DO UPDATE SET username=excluded.username,full_name=excluded.full_name,rights_json=excluded.rights_json,added_by=excluded.added_by,updated_at=CURRENT_TIMESTAMP",
                           (chat.id,target_id,target.user.username,target.user.full_name,json.dumps(kwargs),q.from_user.id))
                 c.execute("DELETE FROM pending_admin_changes WHERE chat_id=? AND user_id=?",(chat.id,target_id)); c.commit()
-            await q.edit_message_text(f"کاربر <a href=\\"tg://user?id={target_id}\\">{html.escape(target.user.full_name)}</a> مدیر شد.",parse_mode="HTML")
+            await q.edit_message_text(f'کاربر <a href="tg://user?id={target_id}">{html.escape(target.user.full_name)}</a> مدیر شد.',parse_mode="HTML")
         except TelegramError as exc:
             LOG.warning("Promote admin failed: %s",exc)
             await q.answer("افزودن مدیر انجام نشد؛ دسترسی ربات یا وضعیت کاربر را بررسی کن.",show_alert=True)
