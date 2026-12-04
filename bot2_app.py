@@ -780,6 +780,8 @@ def bot_permission_keyboard(chat_id: int, user_id: int) -> InlineKeyboardMarkup:
 def panel_section_feature(section: str) -> str | None:
     if section == "locks" or re.fullmatch(r"locks_[2-5]", section):
         return "locks"
+    if section == "advanced_settings":
+        return None
     if section == "advanced_settings_last":
         return "advanced_settings"
     if section in ("lists_1", "lists_2"):
