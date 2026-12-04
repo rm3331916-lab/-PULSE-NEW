@@ -2551,7 +2551,9 @@ async def filter_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         await update.effective_message.reply_text("فرمت: /filter کلمه | پاسخ"); return
     keyword, response = [x.strip() for x in raw.split("|",1)]
     if not keyword or not response:
-        await update.effective_message.reply_text("کلمه و پاسخ نباید خالی باشند."); return    with db() as c:
+        await update.effective_message.reply_text("کلمه و پاسخ نباید خالی باشند.")
+        return
+    with db() as c:
         c.execute("INSERT INTO filters(chat_id,keyword,response) VALUES(?,?,?) ON CONFLICT(chat_id,keyword) DO UPDATE SET response=excluded.response",
                   (update.effective_chat.id,keyword.casefold(),response[:800]))
         c.commit()
