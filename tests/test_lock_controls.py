@@ -153,6 +153,28 @@ class LockPanelTests(unittest.TestCase):
             (None, 0),
         )
 
+    def test_sticker_enable_preserves_action_selected_in_lock_settings(self):
+        message = SimpleNamespace(reply_text=AsyncMock())
+        update = SimpleNamespace(
+            effective_chat=SimpleNamespace(id=-100123, type=bot2_app.ChatType.SUPERGROUP),
+            effective_message=message,
+        )
+        bot = SimpleNamespace(
+            id=999,
+            get_chat_member=AsyncMock(return_value=SimpleNamespace(
+                status=bot2_app.ChatMemberStatus.ADMINISTRATOR,
+                can_restrict_members=True,
+                can_delete_messages=True,
+            )),
+        )
+        context = SimpleNamespace(bot=bot)
+        with patch.object(bot2_app, "require_admin", new=AsyncMock(return_value=True)), \
+             patch.object(bot2_app, "settings", return_value={"lock_sticker_action": 4}), \
+             patch.object(bot2_app, "set_lock_action") as save_action:
+            asyncio.run(bot2_app.sticker_lock_enable_command(update, context))
+        save_action.assert_not_called()
+        message.reply_text.assert_awaited_once()
+
     def test_sticker_lock_commands_and_help_entry_are_registered(self):
         self.assertEqual(bot2_app.resolve_text_alias("قفل استیکر"), ("sticker_enable", []))
         self.assertEqual(bot2_app.resolve_text_alias("بازکردن استیکر"), ("sticker_disable", []))
