@@ -1901,10 +1901,27 @@ async def unmute_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     if not target: return
     chat_id = update.effective_chat.id
     try:
+        # Check Telegram's live state first. The member may have been muted
+        # manually or by another bot and therefore have no local DB record.
+        current = await context.bot.get_chat_member(chat_id, target.id)
+        is_muted = (
+            current.status == ChatMemberStatus.RESTRICTED
+            and not getattr(current, "can_send_messages", True)
+        )
+        if not is_muted:
+            # Remove a stale local entry, but never claim that a mute was lifted
+            # when Telegram says the member can already send messages.
+            forget_moderation(chat_id, target.id, "mute")
+            await update.effective_message.reply_text("کاربر در لیست سکوت نبود")
+            return
+
         await restore_member_permissions(context.bot, chat_id, target.id)
         # Delete the record only after Telegram confirms the restriction is gone.
         forget_moderation(chat_id, target.id, "mute")
-        await update.effective_message.reply_text(f"کاربر{target_mention(target)} از لیست سکوت اخراج شد.",parse_mode="HTML")
+        await update.effective_message.reply_text(
+            f"کاربر{target_mention(target)} از لیست سکوت اخراج شد.",
+            parse_mode="HTML",
+        )
     except (TelegramError, RuntimeError) as exc:
         LOG.warning("Unmute failed for user %s in group %s: %s", target.id, chat_id, exc)
         await update.effective_message.reply_text("رفع سکوت کامل نشد؛ محدودیت هنوز در تلگرام برقرار است یا مجوز ربات کافی نیست.")
