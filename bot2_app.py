@@ -7,6 +7,7 @@ import html
 import logging
 import os
 import re
+import random
 import sqlite3
 import time
 from collections import defaultdict, deque
@@ -62,6 +63,8 @@ PERSIAN_COMMAND_ALIASES = {
     "تعداد اخطار": "warning_config",
     "اخطار": "warn", "سکوت": "mute", "رفع سکوت": "unmute", "حذف سکوت": "unmute",
     "بن": "ban", "مسدود": "ban", "مسدودسازی": "ban", "رفع مسدودی": "unban", "حذف بن": "unban", "سیک": "kick", "اخراج": "kick",
+    "خوشامدگویی فعال": "welcome_enable", "خوشامدگویی غیرفعال": "welcome_disable",
+    "تنظیم خوشامدگویی": "welcome_set", "حذف خوشامدگویی": "welcome_delete",
     "خوشامدگویی": "welcome", "فیلتر": "filter", "فیلترها": "filters",
     "حذف فیلتر": "unfilter", "قفل": "lock", "گزارش": "report",
     "اشتراک": "subscription", "اتصال": "ping", "شناسه": "id",
@@ -298,6 +301,14 @@ def init_db() -> None:
             PRIMARY KEY(chat_id,user_id)
         );
         CREATE INDEX IF NOT EXISTS idx_seen_members_username ON seen_members(chat_id, username);
+        CREATE TABLE IF NOT EXISTS welcome_messages(
+            chat_id INTEGER PRIMARY KEY,
+            text_templates TEXT NOT NULL DEFAULT '',
+            media_type TEXT NOT NULL DEFAULT '',
+            media_file_id TEXT NOT NULL DEFAULT '',
+            caption_templates TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
         CREATE TABLE IF NOT EXISTS filters(
             chat_id INTEGER NOT NULL, keyword TEXT NOT NULL, response TEXT NOT NULL,
             PRIMARY KEY(chat_id,keyword)
@@ -567,7 +578,7 @@ HELP_PAGES = [
     ("مدیریت اعضا | بن و اخراج", "دستورها:\n• بن — مسدودکردن دائمی عضو (با ریپلای یا شناسه)\n• مسدود — همان دستور بن\n• سیک — اخراج عضو بدون نگه‌داشتن مسدودی\n• اخراج — همان دستور سیک\n• رفع مسدودی — با شناسه یا یوزرنیم ثبت‌شده\n• لیست بن — نمایش افراد بن‌شده و وضعیت ثبت‌شده\n• پاکسازی لیست بن — رفع بن همه افراد ثبت‌شده در فهرست\n\nدر فهرست، نام عضو قابل انتخاب است و در صورت نبود یوزرنیم، نام و شناسه تلگرام نمایش داده می‌شود. سوابق قبلی فقط تا جایی قابل بازیابی‌اند که تلگرام و اطلاعات اعضای شناخته‌شده گروه اجازه بدهند."),
     ("مدیریت اعضا | اخطار", "دستورها:\n• اخطار — ثبت یک اخطار برای عضو (با ریپلای یا شناسه)\n• لیست اخطار — نمایش افراد و تعداد اخطارها\n• پاکسازی لیست اخطار — صفرکردن اخطارهای ثبت‌شده گروه\n• حذف اخطار — پاک‌کردن اخطارهای یک عضو\n• تعداد اخطار ۳ تا ۱۰ — تعیین حد اخطار\n• تعداد اخطار ۵ اخراج — با رسیدن به حد، عضو اخراج می‌شود\n• تعداد اخطار ۵ سکوت ۶۰ — با رسیدن به حد، عضو ۶۰ دقیقه سکوت می‌شود\n\nحالت پیش‌فرض، اخراج پس از ۳ اخطار است. حد مجاز از ۳ تا ۱۰ است. بعد از اجرای موفق اقدام نهایی، شمارش اخطارهای آن عضو از نو آغاز می‌شود."),
     ("مدیریت اعضا | شناسایی", "برای پرونده و بررسی عضو، روی پیام او پاسخ بده و «پرونده عضو» یا «بررسی عضو» را بفرست. همچنین «آمار اعضا» و «اعضای فعال» گزارش گروه را نمایش می‌دهند."),
-    ("خوشامدگویی و فیلتر", "برای تنظیم خوشامدگویی، عبارت «خوشامدگویی» را همراه گزینه موردنظر بفرست.\n\nساخت پاسخ خودکار:\nفیلتر کلمه | پاسخ\nمثال: فیلتر سلام | سلام، خوش اومدی!\nبرای دیدن فیلترها «فیلترها» و برای حذف «حذف فیلتر کلمه» را بفرست."),
+    ("خوشامدگویی و فیلتر", "مدیریت خوشامدگویی اعضای تازه‌وارد:\n• خوشامدگویی فعال — روشن‌کردن پیام ورود\n• خوشامدگویی غیرفعال — خاموش‌کردن پیام ورود\n• تنظیم خوشامدگویی متن شما — ذخیره پیام متنی؛ برای چند متن تصادفی، هر متن را در یک خط جداگانه بنویس یا با || جدا کن.\n• تنظیم خوشامدگویی با ریپلای به رسانه و نوشتن کپشن — ذخیره رسانه و کپشن آن\n• حذف خوشامدگویی — پاک‌کردن متن و رسانه ذخیره‌شده\n\nمتغیرها: {groupname} نام گروه، {firstname} نام، {lastname} نام خانوادگی، {username} یوزرنیم، {grouprules} توضیحات/قوانین گروه، {grouplink} لینک گروه، {userid} شناسه عضو و {time} زمان.\n\nساخت پاسخ خودکار:\nفیلتر کلمه | پاسخ\nمثال: فیلتر سلام | سلام، خوش اومدی!\nبرای دیدن فیلترها «فیلترها» و برای حذف «حذف فیلتر کلمه» را بفرست."),
     ("امنیت و تحلیل", "در پنل امنیت، دکمه‌های ضداسپم، ضدسیل، قفل لینک و قفل فوروارد را روشن یا خاموش کن؛ وضعیت روی خود دکمه دیده می‌شود.\n\nبرای تحلیل موضوعات پیام، روی پیام عضو پاسخ بده و «تحلیل پیام» را بفرست. این قابلیت فقط الگوهای قابل مشاهده را بررسی می‌کند و شخصیت یا هویت واقعی افراد را تشخیص نمی‌دهد.")
 ]
 def help_keyboard(page: int) -> InlineKeyboardMarkup:
@@ -1844,11 +1855,105 @@ async def kick_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     except TelegramError:
         await update.effective_message.reply_text("اخراج انجام نشد.")
 
+WELCOME_TEXT_DEFAULTS = (
+    "سلام {username} به گروه {groupname} خوش آمدید.",
+    "درود {username}، به محفل گرم گروه {groupname} خوش آمدید.",
+)
+WELCOME_CAPTION_DEFAULTS = (
+    "درود {username}، به گروه {groupname} خوش آمدید.",
+    "سلام {firstname} عزیز؛ خوش آمدی به {groupname}.",
+)
+
+def _welcome_templates(raw: str, defaults: tuple[str, ...]) -> str:
+    value = (raw or "").strip()
+    if not value:
+        return "\n".join(defaults)
+    parts = [part.strip() for part in re.split(r"\n|\|\|", value) if part.strip()]
+    return "\n".join(parts[:20]) if parts else "\n".join(defaults)
+
+def _welcome_media(message):
+    if not message:
+        return None, None
+    if message.photo:
+        return "photo", message.photo[-1].file_id
+    for kind in ("video", "animation", "document", "audio", "voice"):
+        item = getattr(message, kind, None)
+        if item:
+            return kind, item.file_id
+    return None, None
+
+def _welcome_render(template: str, chat, member, rules: str, link: str) -> str:
+    username = ("@" + member.username) if member.username else member.full_name
+    values = {
+        "{groupname}": chat.title or "",
+        "{firstname}": (member.first_name or "").strip(),
+        "{lastname}": (member.last_name or "").strip(),
+        "{username}": username,
+        "{grouprules}": rules or "قوانین ثبت نشده است",
+        "{grouplink}": link or "لینک گروه در دسترس نیست",
+        "{userid}": str(member.id),
+        "{time}": datetime.now(STATS_TIMEZONE).strftime("%H:%M"),
+    }
+    for key, value in values.items():
+        template = template.replace(key, value)
+    return template[:1024]
+
 async def welcome_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not await require_admin(update, context): return
-    val = 0 if context.args and context.args[0].lower() in ("off","خاموش","0") else 1
+    val = 0 if context.args and context.args[0].lower() in ("off","خاموش","0","غیرفعال") else 1
     set_setting(update.effective_chat.id, "welcome", val)
     await update.effective_message.reply_text(f"خوشامدگویی {toggle(val)} شد.")
+
+async def welcome_enable_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await require_admin(update, context): return
+    set_setting(update.effective_chat.id, "welcome", 1)
+    await update.effective_message.reply_text("خوشامدگویی فعال شد.")
+
+async def welcome_disable_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await require_admin(update, context): return
+    set_setting(update.effective_chat.id, "welcome", 0)
+    await update.effective_message.reply_text("خوشامدگویی غیرفعال شد.")
+
+async def welcome_set_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await require_admin(update, context): return
+    message = update.effective_message
+    if not message or not update.effective_chat:
+        return
+    raw = " ".join(context.args or []).strip()
+    reply = message.reply_to_message
+    media_type, media_file_id = _welcome_media(reply)
+    raw = re.sub(r"^(?:بدون\s+ریپلای\s+)?(?:متن\s+تصادفی\s*)", "", raw).strip()
+    raw = re.sub(r"^(?:با\s+ریپلای\s+رسانه\s+)?(?:کپشن\s+تصادفی\s*)", "", raw).strip()
+    if media_type:
+        captions = _welcome_templates(raw or (reply.caption or ""), WELCOME_CAPTION_DEFAULTS)
+        with db() as c:
+            c.execute(
+                "INSERT INTO welcome_messages(chat_id,text_templates,media_type,media_file_id,caption_templates) VALUES(?,?,?,?,?) "
+                "ON CONFLICT(chat_id) DO UPDATE SET text_templates='',media_type=excluded.media_type,media_file_id=excluded.media_file_id,caption_templates=excluded.caption_templates,updated_at=CURRENT_TIMESTAMP",
+                (update.effective_chat.id, "", media_type, media_file_id, captions),
+            )
+            c.commit()
+        await message.reply_text("رسانه خوشامدگویی و کپشن آن ذخیره شد.")
+        return
+    if reply:
+        await message.reply_text("برای ذخیره رسانه، روی پیام دارای عکس، ویدئو یا فایل ریپلای کن؛ برای متن، دستور را بدون ریپلای بفرست.")
+        return
+    templates = _welcome_templates(raw, WELCOME_TEXT_DEFAULTS)
+    with db() as c:
+        c.execute(
+            "INSERT INTO welcome_messages(chat_id,text_templates,media_type,media_file_id,caption_templates) VALUES(?,?, '', '', '') "
+            "ON CONFLICT(chat_id) DO UPDATE SET text_templates=excluded.text_templates,media_type='',media_file_id='',caption_templates='',updated_at=CURRENT_TIMESTAMP",
+            (update.effective_chat.id, templates),
+        )
+        c.commit()
+    await message.reply_text("پیام متنی خوشامدگویی ذخیره شد.")
+
+async def welcome_delete_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await require_admin(update, context): return
+    with db() as c:
+        c.execute("DELETE FROM welcome_messages WHERE chat_id=?", (update.effective_chat.id,))
+        c.commit()
+    await update.effective_message.reply_text("پیام خوشامدگویی حذف شد.")
 
 async def filter_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not await require_admin(update, context): return
@@ -2170,9 +2275,34 @@ async def welcome_new_members(update: Update, context: ContextTypes.DEFAULT_TYPE
         if not s.get("welcome",1):
             continue
         try:
-            await msg.reply_text(WELCOME_DEFAULT.format(name=member.mention_html()), parse_mode="HTML")
-        except TelegramError:
-            pass
+            with db() as c:
+                saved = c.execute(
+                    "SELECT text_templates,media_type,media_file_id,caption_templates FROM welcome_messages WHERE chat_id=?",
+                    (chat.id,),
+                ).fetchone()
+            try:
+                group_info = await context.bot.get_chat(chat.id)
+                group_link = getattr(group_info, "invite_link", None) or (
+                    "https://t.me/" + group_info.username if getattr(group_info, "username", None) else ""
+                )
+                group_rules = getattr(group_info, "description", None) or ""
+            except TelegramError:
+                group_link, group_rules = "", ""
+            if saved and saved["media_type"] and saved["media_file_id"]:
+                options = [x for x in (saved["caption_templates"] or "").split("\n") if x]
+                caption_template = random.choice(options) if options else ""
+                caption = _welcome_render(caption_template, chat, member, group_rules, group_link)
+                media_type = saved["media_type"]
+                sender = getattr(context.bot, "send_" + media_type, None)
+                if sender:
+                    await sender(chat_id=chat.id, **{media_type: saved["media_file_id"]}, caption=caption or None)
+            else:
+                templates = [x for x in ((saved["text_templates"] if saved else "") or "").split("\n") if x]
+                template = random.choice(templates) if templates else "به گروه {groupname} خوش آمدی، {username}."
+                text_value = _welcome_render(template, chat, member, group_rules, group_link)
+                await context.bot.send_message(chat_id=chat.id, text=text_value)
+        except TelegramError as exc:
+            LOG.warning("Could not send welcome message in group %s: %s", chat.id, exc)
 
 async def post_init(app: Application) -> None:
     """Hide Latin-only slash commands; Persian plain-text aliases are the user interface.
@@ -2199,6 +2329,8 @@ async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE)
         "panel": panel, "settings": settings_command, "username": username_lock_command, "security": security_command,
         "admins": admins_command, "permissions": permissions_command, "owner": owner_command,
         "support": support_command, "warn": warn_command, "clearwarn": clearwarn_command, "mute": mute_command,
+        "welcome_enable": welcome_enable_command, "welcome_disable": welcome_disable_command,
+        "welcome_set": welcome_set_command, "welcome_delete": welcome_delete_command,
         "unmute": unmute_command, "ban": ban_command, "unban": unban_command,
         "kick": kick_command, "list_mutes": list_mutes_command, "clear_mutes": clear_mutes_command,
         "list_bans": list_bans_command, "clear_bans": clear_bans_command,
