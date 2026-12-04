@@ -69,7 +69,7 @@ PERSIAN_COMMAND_ALIASES = {
     "حذف فیلتر": "unfilter", "قفل": "lock", "گزارش": "report",
     "اشتراک": "subscription", "اتصال": "ping", "شناسه": "id",
     "شناسه گروه": "id", "آیدی": "id", "آمار کاربر": "id",
-    "قفل یوزرنیم": "username", "قفل_یوزرنیم": "username", "حذف اخطار": "clearwarn", "لغو اخطار": "clearwarn", "پاک کردن اخطار": "clearwarn",
+    "قفل یوزرنیم": "username_enable", "قفل_یوزرنیم": "username_enable", "بازکردن یوزرنیم": "username_disable", "حذف اخطار": "clearwarn", "لغو اخطار": "clearwarn", "پاک کردن اخطار": "clearwarn",
     "آمار": "report", "آمار گروه": "report",
     "شناسایی عضو": "member_report", "پرونده عضو": "member_report", "گزارش عضو": "member_report",
     "بررسی عضو": "suspicious_member_check", "آمار اعضا": "member_statistics",
@@ -578,6 +578,7 @@ HELP_PAGES = [
     ("مدیریت اعضا | بن و اخراج", "دستورها:\n• بن — مسدودکردن دائمی عضو (با ریپلای یا شناسه)\n• مسدود — همان دستور بن\n• سیک — اخراج عضو بدون نگه‌داشتن مسدودی\n• اخراج — همان دستور سیک\n• رفع مسدودی — با شناسه یا یوزرنیم ثبت‌شده\n• لیست بن — نمایش افراد بن‌شده و وضعیت ثبت‌شده\n• پاکسازی لیست بن — رفع بن همه افراد ثبت‌شده در فهرست\n\nدر فهرست، نام عضو قابل انتخاب است و در صورت نبود یوزرنیم، نام و شناسه تلگرام نمایش داده می‌شود. سوابق قبلی فقط تا جایی قابل بازیابی‌اند که تلگرام و اطلاعات اعضای شناخته‌شده گروه اجازه بدهند."),
     ("مدیریت اعضا | اخطار", "دستورها:\n• اخطار — ثبت یک اخطار برای عضو (با ریپلای یا شناسه)\n• لیست اخطار — نمایش افراد و تعداد اخطارها\n• پاکسازی لیست اخطار — صفرکردن اخطارهای ثبت‌شده گروه\n• حذف اخطار — پاک‌کردن اخطارهای یک عضو\n• تعداد اخطار ۳ تا ۱۰ — تعیین حد اخطار\n• تعداد اخطار ۵ اخراج — با رسیدن به حد، عضو اخراج می‌شود\n• تعداد اخطار ۵ سکوت ۶۰ — با رسیدن به حد، عضو ۶۰ دقیقه سکوت می‌شود\n\nحالت پیش‌فرض، اخراج پس از ۳ اخطار است. حد مجاز از ۳ تا ۱۰ است. بعد از اجرای موفق اقدام نهایی، شمارش اخطارهای آن عضو از نو آغاز می‌شود."),
     ("مدیریت اعضا | شناسایی", "برای پرونده و بررسی عضو، روی پیام او پاسخ بده و «پرونده عضو» یا «بررسی عضو» را بفرست. همچنین «آمار اعضا» و «اعضای فعال» گزارش گروه را نمایش می‌دهند."),
+    ("قفل یوزرنیم", "قفل یوزرنیم برای حذف پیام‌های حاوی تگ و منشن کانال یا کاربر مانند @username است.\n\nدستورها:\n• قفل یوزرنیم — فعال‌کردن قفل و حذف پیام‌های دارای یوزرنیم/منشن\n• بازکردن یوزرنیم — غیرفعال‌کردن این قفل\n\nسطح دسترسی: مدیران مجاز.\nموقعیت در فهرست: تنظیمات ← قفل‌ها ← صفحه اول.\nامتیاز دستور: ⭐️⭐️⭐️."),
     ("خوشامدگویی و فیلتر", "مدیریت خوشامدگویی اعضای تازه‌وارد:\n• خوشامدگویی فعال — روشن‌کردن پیام ورود\n• خوشامدگویی غیرفعال — خاموش‌کردن پیام ورود\n• تنظیم خوشامدگویی متن شما — ذخیره پیام متنی؛ برای چند متن تصادفی، هر متن را در یک خط جداگانه بنویس یا با || جدا کن.\n• تنظیم خوشامدگویی با ریپلای به رسانه و نوشتن کپشن — ذخیره رسانه و کپشن آن\n• حذف خوشامدگویی — پاک‌کردن متن و رسانه ذخیره‌شده\n\nمتغیرها: {groupname} نام گروه، {firstname} نام، {lastname} نام خانوادگی، {username} یوزرنیم، {grouprules} توضیحات/قوانین گروه، {grouplink} لینک گروه، {userid} شناسه عضو و {time} زمان.\nموقعیت در فهرست: مدیریت ← صفحه آخر؛ موقعیت در پاکسازی: صفحه دوم.\n\nساخت پاسخ خودکار:\nفیلتر کلمه | پاسخ\nمثال: فیلتر سلام | سلام، خوش اومدی!\nبرای دیدن فیلترها «فیلترها» و برای حذف «حذف فیلتر کلمه» را بفرست."),
     ("امنیت و تحلیل", "در پنل امنیت، دکمه‌های ضداسپم، ضدسیل، قفل لینک و قفل فوروارد را روشن یا خاموش کن؛ وضعیت روی خود دکمه دیده می‌شود.\n\nبرای تحلیل موضوعات پیام، روی پیام عضو پاسخ بده و «تحلیل پیام» را بفرست. این قابلیت فقط الگوهای قابل مشاهده را بررسی می‌کند و شخصیت یا هویت واقعی افراد را تشخیص نمی‌دهد.")
 ]
@@ -805,6 +806,32 @@ async def username_lock_command(update: Update, context: ContextTypes.DEFAULT_TY
     """Open the database-backed Persian content-lock panel at its first page."""
     if await require_admin(update, context):
         await show_panel(update, context, "locks")
+
+async def username_lock_enable_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await require_admin(update, context):
+        return
+    chat = update.effective_chat
+    if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+        return
+    try:
+        bot_member = await context.bot.get_chat_member(chat.id, context.bot.id)
+        if bot_member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator") or not getattr(bot_member, "can_delete_messages", False):
+            await update.effective_message.reply_text("برای فعال‌کردن قفل یوزرنیم، ربات باید مجوز حذف پیام‌ها داشته باشد.")
+            return
+    except TelegramError:
+        await update.effective_message.reply_text("مجوز حذف پیام‌های ربات بررسی نشد؛ دسترسی ربات را بررسی کن.")
+        return
+    set_lock_action(chat.id, "username", 1)
+    await update.effective_message.reply_text("قفل یوزرنیم فعال شد.")
+
+async def username_lock_disable_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await require_admin(update, context):
+        return
+    chat = update.effective_chat
+    if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+        return
+    set_lock_action(chat.id, "username", 0)
+    await update.effective_message.reply_text("قفل یوزرنیم غیرفعال شد.")
 
 async def security_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if await require_admin(update, context): await show_panel(update, context, "security")
@@ -2333,6 +2360,7 @@ async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE)
         "support": support_command, "warn": warn_command, "clearwarn": clearwarn_command, "mute": mute_command,
         "welcome_enable": welcome_enable_command, "welcome_disable": welcome_disable_command,
         "welcome_set": welcome_set_command, "welcome_delete": welcome_delete_command,
+        "username_enable": username_lock_enable_command, "username_disable": username_lock_disable_command,
         "unmute": unmute_command, "ban": ban_command, "unban": unban_command,
         "kick": kick_command, "list_mutes": list_mutes_command, "clear_mutes": clear_mutes_command,
         "list_bans": list_bans_command, "clear_bans": clear_bans_command,
@@ -2367,7 +2395,8 @@ def register_handlers(application: Application) -> None:
     )
     handlers = [
         ("start", start), ("help", help_command), ("ping", ping), ("id", show_id), ("install", install_command), ("nickname", nickname_command),
-        ("panel", panel), ("settings", settings_command), ("username", username_lock_command), ("security", security_command),
+        ("panel", panel), ("settings", settings_command), ("username", username_lock_command),
+        ("username_enable", username_lock_enable_command), ("username_disable", username_lock_disable_command), ("security", security_command),
         ("admins", admins_command), ("permissions", permissions_command),
         ("owner", owner_command), ("support", support_command), ("warn", warn_command),
         ("mute", mute_command), ("unmute", unmute_command), ("ban", ban_command),
