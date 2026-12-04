@@ -115,12 +115,23 @@ async def observe_message(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     user = update.effective_user
     if not message or not chat or not user or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
         return
+    # Only collect data for groups that have an active PULSE installation.
+    try:
+        with _connect() as conn:
+            installation = conn.execute(
+                "SELECT expires_at FROM group_installations WHERE chat_id=?", (chat.id,)
+            ).fetchone()
+        if not installation or datetime.fromisoformat(installation["expires_at"]) <= datetime.now(timezone.utc):
+            return
+    except (sqlite3.Error, TypeError, ValueError):
+        return
+
     if message.new_chat_members or message.left_chat_member or user.is_bot:
-        # Bot accounts are identifiable via Telegram's is_bot flag, but do not
-        # collect activity statistics for other bots.
-        if not user.is_bot:
-            for joined in (message.new_chat_members or []):
+        if message.new_chat_members:
+            for joined in message.new_chat_members:
                 _upsert_profile(chat.id, joined.id, joined.username, joined.full_name, joined.is_bot)
+        elif user.is_bot:
+            _upsert_profile(chat.id, user.id, user.username, user.full_name, True)
         return
     text = message.text or message.caption or ""
     if not text and not any((message.photo, message.video, message.document, message.voice, message.audio, message.sticker)):
@@ -273,6 +284,8 @@ async def member_report(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         f"\nپیام‌های امروز: {row['today_count']}\nکل پیام‌ها: {row['message_count']}"
         f"\nرتبه فعالیت: {rank}\nپیام‌های دارای پیوند: {row['link_count']}"
         f"\nتکرار متن یکسان: {row['repeat_count']}\nاستفاده از ایموجی: {row['emoji_count']}"
+        f"\nحروف فارسی ثبت‌شده: {row['persian_chars']}\nحروف لاتین ثبت‌شده: {row['latin_chars']}"
+        f"\nمیانگین طول پیام: {int(row['text_chars'] / max(row['message_count'], 1))} نویسه"
         f"\nنشانه‌های تبلیغاتی: {row['promo_signals']}"
         f"\nامتیاز نشانه‌های ریسک: {score}/100 ({risk_label})"
         f"\nدلایل قابل مشاهده: {reasons_text}"
