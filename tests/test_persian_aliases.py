@@ -30,7 +30,7 @@ if __name__ == "__main__":
 class PanelNavigationTests(unittest.TestCase):
     def test_help_has_four_pages(self):
         from bot2_app import HELP_PAGES
-        self.assertEqual(len(HELP_PAGES), 4)
+        self.assertEqual(len(HELP_PAGES), 7)
 
     def test_help_page_zero_has_next_and_close(self):
         from bot2_app import help_keyboard
@@ -48,9 +48,9 @@ class PanelNavigationTests(unittest.TestCase):
     def test_last_help_page_has_previous_and_close(self):
         from bot2_app import HELP_PAGES, help_keyboard
         callbacks = [button.callback_data for row in help_keyboard(len(HELP_PAGES)-1).inline_keyboard for button in row]
-        self.assertIn("help:2", callbacks)
+        self.assertIn(f"help:{len(HELP_PAGES)-2}", callbacks)
         self.assertIn("help:close", callbacks)
-        self.assertNotIn("help:4", callbacks)
+        self.assertNotIn(f"help:{len(HELP_PAGES)}", callbacks)
 
     def test_every_management_footer_has_close(self):
         from bot2_app import panel_footer
@@ -124,3 +124,30 @@ class StatisticsMedalTests(unittest.TestCase):
         self.assertEqual(stats_rank_medal(3), "🥉")
         self.assertEqual(stats_rank_medal(4), "4.")
         self.assertEqual(stats_rank_medal(20), "20.")
+
+
+class ModerationListAliasTests(unittest.TestCase):
+    def test_moderation_list_and_bulk_clear_aliases(self):
+        cases = {
+            "لیست سکوت": ("list_mutes", []),
+            "پاکسازی لیست سکوت": ("clear_mutes", []),
+            "لیست بن": ("list_bans", []),
+            "پاکسازی لیست بن": ("clear_bans", []),
+            "لیست اخطار": ("list_warnings", []),
+            "پاکسازی لیست اخطار": ("clear_warnings", []),
+        }
+        for phrase, expected in cases.items():
+            with self.subTest(phrase=phrase):
+                self.assertEqual(resolve_text_alias(phrase), expected)
+
+    def test_warning_threshold_alias_keeps_configuration_arguments(self):
+        self.assertEqual(resolve_text_alias("تعداد اخطار ۵ سکوت ۶۰"),
+                         ("warning_config", ["۵", "سکوت", "۶۰"]))
+
+    def test_help_contains_complete_moderation_sections(self):
+        from bot2_app import HELP_PAGES
+        text = " ".join(title + " " + body for title, body in HELP_PAGES)
+        for phrase in ("لیست سکوت", "پاکسازی لیست سکوت", "لیست بن",
+                       "پاکسازی لیست بن", "لیست اخطار", "پاکسازی لیست اخطار",
+                       "تعداد اخطار ۵ سکوت ۶۰"):
+            self.assertIn(phrase, text)
