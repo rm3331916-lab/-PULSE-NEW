@@ -191,17 +191,10 @@ def message_lock_matches(msg, text: str) -> list[str]:
         re.ASCII,
     ) is not None
 
-    # Telegram displays a sender's public username beside/below their display
-    # name in the message header. That username is sender metadata, not part
-    # of msg.text or msg.entities, so inspect the actual sender objects too.
-    sender_user = getattr(msg, "from_user", None)
-    sender_chat = getattr(msg, "sender_chat", None)
-    has_sender_username = bool(
-        getattr(sender_user, "username", None)
-        or getattr(sender_chat, "username", None)
-    )
-
-    if has_username_entity or has_username_text or has_username_link or has_sender_username:
+    # The username lock applies only to usernames/profile mentions contained
+    # in the message being sent. The sender's own Telegram username shown in
+    # the message header must never trigger this lock.
+    if has_username_entity or has_username_text or has_username_link:
         matches.append("username")
     if re.search(r"#[\wآ-ی]+", text):
         matches.append("hashtag")
