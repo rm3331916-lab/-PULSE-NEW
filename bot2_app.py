@@ -1560,6 +1560,10 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
                 c.execute("UPDATE activity SET deleted=deleted+1 WHERE chat_id=?", (chat.id,)); c.commit()
         except TelegramError as exc:
             LOG.warning("Could not delete message for %s in %s: %s", reason, chat.id, exc)
+        # A lock configured as "delete message" must do nothing else:
+        # no group notice, warning, mute, ban, or follow-up Telegram request.
+        if action == 1 and reason not in ("flood", "spam", "repeat"):
+            return
     try:
         if action == 2:
             await context.bot.ban_chat_member(chat.id, user.id)
