@@ -1,45 +1,38 @@
-"""PULSE Telegram bot entry point."""
+"""Single entry point for all PULSE Telegram bot features."""
 
 import logging
 
 from telegram import Update
-from telegram.ext import Application, CommandHandler, ContextTypes
+from telegram.ext import Application, CommandHandler
 
 from pulse.config import Settings
-from pulse.handlers import help_command, start_command
-from pulse.handlers.admin import group_id_command
-from pulse.handlers.owner import owner_command
 from pulse.health import start_health_server
 from pulse.voice import VoiceAccount
 from pulse.voice.handlers import register_voice_handlers
 from pulse.games.truth_dare import register_handlers as register_truth_dare_handlers
+from pulse.handlers.admin import group_id_command
+from bot2_app import post_init as register_group_commands
+from bot2_app import register_handlers as register_group_handlers
+from group_manager.username_lock import register_username_lock
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(name)s | %(message)s")
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+)
 logger = logging.getLogger("PULSE")
 
 
-async def id_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not update.effective_message:
-        return
-    user_id = update.effective_user.id if update.effective_user else "نامشخص"
-    chat_id = update.effective_chat.id if update.effective_chat else "نامشخص"
-    await update.effective_message.reply_text(
-        f"شناسه کاربر: `{user_id}`\nشناسه گفتگو: `{chat_id}`", parse_mode="Markdown"
-    )
-
-
 async def start_voice_account(application: Application) -> None:
-    """Start PULSE ACCOUNT when its three private Railway variables exist."""
+    """Start the optional PULSE ACCOUNT without taking down the bot on failure."""
     try:
         account = VoiceAccount.from_env()
         application.bot_data["voice_account"] = account
         if account is None:
-            logger.info("PULSE ACCOUNT is not configured; bot will run without voice")
+            logger.info("PULSE ACCOUNT is not configured; voice features stay disabled")
             return
         await account.start()
     except Exception:
-        # Voice-account problems must not take down the working bot.
-        logger.exception("PULSE ACCOUNT could not start; PULSE BOT will continue")
+        logger.exception("PULSE ACCOUNT could not start; other bot features remain available")
 
 
 async def stop_voice_account(application: Application) -> None:
@@ -49,6 +42,7 @@ async def stop_voice_account(application: Application) -> None:
 
 
 async def post_init(application: Application) -> None:
+    await register_group_commands(application)
     await start_voice_account(application)
 
 
@@ -67,14 +61,15 @@ def main() -> None:
         .build()
     )
     application.bot_data["settings"] = settings
-    application.add_handler(CommandHandler("start", start_command))
-    application.add_handler(CommandHandler("help", help_command))
-    application.add_handler(CommandHandler("id", id_command))
-    application.add_handler(CommandHandler("groupid", group_id_command))
-    application.add_handler(CommandHandler("owner", owner_command))
+
+    # All features share this one Application and the single BOT_TOKEN.
+    register_group_handlers(application)
     register_voice_handlers(application)
     register_truth_dare_handlers(application)
-    logger.info("PULSE starting")
+    register_username_lock(application)
+    application.add_handler(CommandHandler("groupid", group_id_command))
+
+    logger.info("PULSE starting with group management, games, and optional voice")
     try:
         application.run_polling(allowed_updates=Update.ALL_TYPES)
     finally:

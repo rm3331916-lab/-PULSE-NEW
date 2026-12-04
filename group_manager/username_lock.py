@@ -104,8 +104,8 @@ async def enforce_username_lock(update: Update, context: ContextTypes.DEFAULT_TY
 
 def register_username_lock(application) -> None:
     application.add_handler(CommandHandler(["username", "قفل_یوزرنیم"], username_lock_panel))
-    application.add_handler(CallbackQueryHandler(username_lock_callback, pattern=r"^username_lock:(delete|off)$"))
+    application.add_handler(CallbackQueryHandler(username_lock_callback, pattern=r"^username_lock:(delete|off)$"), group=-1)
     application.add_handler(
         MessageHandler(filters.ChatType.GROUPS & (filters.TEXT | filters.CAPTION), enforce_username_lock),
-        group=1,
+        group=2,
     )

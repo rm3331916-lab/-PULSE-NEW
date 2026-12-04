@@ -2,7 +2,7 @@ name: PULSE checks
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/group-manager-bot]
   pull_request:
     branches: [main]
 
@@ -15,5 +15,5 @@ jobs:
         with:
           python-version: "3.13"
       - run: python -m pip install -r requirements.txt
-      - run: python -m compileall -q bot.py pulse group_manager tests
+      - run: python -m compileall -q bot.py bot2_app.py pulse tests
       - run: python -m unittest discover -s tests -v
