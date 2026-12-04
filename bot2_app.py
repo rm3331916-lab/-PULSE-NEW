@@ -2277,7 +2277,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         elif data.startswith("lock:"):
             required_feature = "locks"
         elif data.startswith("forcejoin:"):
-            required_feature = "force_join_settings"
+            required_feature = "configuration"
         elif data.startswith(("botstatus:", "forwardstatus:")):
             required_feature = "modes"
         elif data.startswith("toggle:"):
