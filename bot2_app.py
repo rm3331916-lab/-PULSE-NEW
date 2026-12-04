@@ -2268,27 +2268,29 @@ def mute_duration(args: list[str], has_reply: bool = False) -> tuple[Optional[in
 
 
 async def resolve_target(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Resolve a real replied user, or an ID/@username written in the replied-to message."""
+    """Resolve an explicit ID/username before ever falling back to the reply author."""
     message, chat = update.effective_message, update.effective_chat
     if not message or not chat:
         return None
 
-    # A reply to a member's actual Telegram message targets that member.
-    # A reply to the admin's own text containing an ID/@username targets the
-    # referenced member instead of mistakenly targeting the admin.
+    reference_pattern = r"(?<![A-Za-z0-9_])@[A-Za-z][A-Za-z0-9_]{4,31}(?![A-Za-z0-9_])|(?<!\d)[0-9۰-۹٠-٩]{5,}(?!\d)"
+
+    # An explicit text-mention always identifies its embedded user object.
     replied = message.reply_to_message
     if replied:
         for entity in (replied.entities or []):
             if entity.type == MessageEntity.TEXT_MENTION and entity.user:
                 return entity.user
-        replied_raw = None
-        for match in re.finditer(r"(?<![A-Za-z0-9_])@[A-Za-z][A-Za-z0-9_]{4,31}|(?<!\d)[0-9۰-۹٠-٩]{5,}(?!\d)", replied.text or replied.caption or ""):
-            replied_raw = match.group(0)
-            break
-        if replied_raw:
-            resolved = await resolve_user_reference(replied_raw, chat.id, context)
-            if resolved:
-                return resolved
+
+        replied_text = replied.text or replied.caption or ""
+        match = re.search(reference_pattern, replied_text)
+        if match:
+            # Do not fall back to replied.from_user when an explicit reference
+            # was supplied but could not be resolved: that author may be the
+            # administrator who typed the ID/username, not the intended target.
+            return await resolve_user_reference(match.group(0), chat.id, context)
+
+        # Only a reply with no explicit ID/username targets the message author.
         if replied.from_user:
             return replied.from_user
 
@@ -2296,15 +2298,23 @@ async def resolve_target(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if entity.type == MessageEntity.TEXT_MENTION and entity.user:
             return entity.user
 
-    raw = None
+    # Support both Telegram slash-command arguments and Persian text aliases.
     for argument in (context.args or []):
-        candidate = argument.strip().rstrip(",")
+        candidate = argument.strip().strip(".,;:()[]{}")
         if candidate.startswith("@") or normalize_user_id_digits(candidate).isdigit():
-            raw = candidate
-            break
-    if raw is None:
-        return None
-    return await resolve_user_reference(raw, chat.id, context)
+            return await resolve_user_reference(candidate, chat.id, context)
+
+    # Some clients/entities may not populate context.args consistently.
+    # Parse only the text after the first command/alias word to avoid treating
+    # an unrelated number in the command label as a user ID.
+    command_text = message.text or ""
+    parts = command_text.split(maxsplit=1)
+    if len(parts) > 1:
+        match = re.search(reference_pattern, parts[1])
+        if match:
+            return await resolve_user_reference(match.group(0), chat.id, context)
+
+    return None
 
 
 async def resolve_user_reference(raw: str, chat_id: int, context: ContextTypes.DEFAULT_TYPE):
