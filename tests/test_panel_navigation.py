@@ -21,7 +21,8 @@ class PanelNavigationTests(unittest.TestCase):
             [label for label, _ in MAIN_PANEL_ITEMS],
             ["لیست ها", "DIGIANTI", "تنظیمات", "راهنما", "پشتیبانی", "تایید و بستن"],
         )
-        self.assertEqual(len(labels(main_keyboard())), 7)
+        self.assertEqual(len(labels(main_keyboard())), 6)
+        self.assertNotIn("panel:speaker_fun", callbacks(main_keyboard()))
         self.assertEqual(callbacks(main_keyboard())[-1], "panel:close")
 
     def test_list_page_one_items_and_pagination(self):
