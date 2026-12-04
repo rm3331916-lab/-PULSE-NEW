@@ -1631,9 +1631,7 @@ async def owner_group_check(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     if not await is_group_installed(chat.id):
         if update.effective_message: await update.effective_message.reply_text("ابتدا نصب ربات در گروه را فعال کن.")
         return False
-    if not await is_channel_member(user.id, context.bot):
-        if update.effective_message: await channel_join_prompt(update.effective_message)
-        return False
+    # The Telegram group creator is exempt from the channel-join gate.
     return True
 
 
