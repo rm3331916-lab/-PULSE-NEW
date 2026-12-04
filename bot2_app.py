@@ -241,7 +241,7 @@ def force_join_help_text() -> str:
         "🏅امتیاز دستور ◄ ⭐️⭐️⭐️"
     )
 
-async def resolve_force_join_channel(raw_channel: str, bot):
+async def resolve_force_join_channel(raw_channel: str, bot, require_bot_admin: bool = True):
     value = (raw_channel or "").strip().strip("<>()[]{}.,")
     if not value:
         raise ValueError("شناسه یا یوزرنیم کانال را بفرست.")
@@ -261,15 +261,18 @@ async def resolve_force_join_channel(raw_channel: str, bot):
     channel = await bot.get_chat(lookup)
     if channel.type != ChatType.CHANNEL:
         raise ValueError("شناسه واردشده مربوط به یک کانال نیست.")
-    bot_member = await bot.get_chat_member(channel.id, bot.id)
-    if bot_member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator"):
-        raise ValueError("ربات باید در کانال موردنظر مدیر باشد تا بتواند عضویت کاربران را بررسی کند.")
+    if require_bot_admin:
+        bot_member = await bot.get_chat_member(channel.id, bot.id)
+        if bot_member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator"):
+            raise ValueError("ربات باید در کانال موردنظر مدیر باشد تا بتواند عضویت کاربران را بررسی کند.")
     channel_ref = ("https://t.me/" + channel.username) if getattr(channel, "username", None) else (getattr(channel, "invite_link", None) or "")
     if not channel_ref:
         try:
             channel_ref = await bot.export_chat_invite_link(channel.id)
         except TelegramError:
             channel_ref = ""
+    if require_bot_admin and not channel_ref:
+        raise ValueError("ربات نتوانست لینک عضویت کانال را بسازد؛ دسترسی دعوت اعضا را برای ربات فعال کن.")
     return channel, channel_ref
 
 async def force_join_enable_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -277,6 +280,14 @@ async def force_join_enable_command(update: Update, context: ContextTypes.DEFAUL
     if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP) or not message:
         return
     if not await require_admin(update, context):
+        return
+    try:
+        bot_group_member = await context.bot.get_chat_member(chat.id, context.bot.id)
+    except TelegramError:
+        await message.reply_text("وضعیت دسترسی ربات در گروه بررسی نشد.")
+        return
+    if bot_group_member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator") or not getattr(bot_group_member, "can_delete_messages", False):
+        await message.reply_text("برای اجرای عضویت اجباری، ربات باید مدیر گروه و دارای مجوز حذف پیام باشد.")
         return
     args = list(getattr(context, "_args", []) or [])
     raw_text = normalize_text_command(message.text or "")
@@ -329,7 +340,7 @@ async def force_join_disable_command(update: Update, context: ContextTypes.DEFAU
     if len(args) >= 2 and normalize_text_command(args[0]) in FORCE_JOIN_TYPE_ALIASES:
         content_type = FORCE_JOIN_TYPE_ALIASES[normalize_text_command(args.pop(0))]
     try:
-        channel, _ = await resolve_force_join_channel(args[0], context.bot)
+        channel, _ = await resolve_force_join_channel(args[0], context.bot, require_bot_admin=False)
     except (ValueError, TelegramError) as exc:
         await message.reply_text(f"کانال شناسایی نشد: {html.escape(str(exc))}", parse_mode="HTML")
         return
@@ -793,11 +804,12 @@ def settings_keyboard() -> InlineKeyboardMarkup:
         for label, callback in SETTINGS_ITEMS
     ])
 
-def settings_submenu_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup([
-        [InlineKeyboardButton(fancy_button_label("تنظیم محتوا پیشرفته"), callback_data="panel:force_join_settings")],
-        [InlineKeyboardButton(fancy_button_label("تایید و برگشت"), callback_data="panel:settings")],
-    ])
+def settings_submenu_keyboard(section: str = "advanced_settings") -> InlineKeyboardMarkup:
+    rows = []
+    if section == "advanced_settings":
+        rows.append([InlineKeyboardButton(fancy_button_label("تنظیم محتوا پیشرفته"), callback_data="panel:force_join_settings")])
+    rows.append([InlineKeyboardButton(fancy_button_label("تایید و برگشت"), callback_data="panel:settings")])
+    return InlineKeyboardMarkup(rows)
 
 def admin_permission_line(member) -> str:
     user = member.user
@@ -1374,7 +1386,7 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
             "advanced_settings": "تنظیمات پیشرفته گروه؛ برای عضویت اجباری محتوا، زیرمجموعه تنظیم محتوا پیشرفته را باز کن.",
         }
         text = panel_header(titles[section], update, hints[section])
-        markup = settings_submenu_keyboard()
+        markup = settings_submenu_keyboard(section)
     elif section == "force_join_settings":
         text = panel_header("تنظیم محتوا پیشرفته", update, "وضعیت هر نوع عضویت اجباری را جداگانه روشن یا خاموش کن.")
         markup = force_join_keyboard(gid)
