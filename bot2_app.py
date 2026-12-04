@@ -738,7 +738,6 @@ ADMIN_RIGHTS = (
 )
 
 BOT_PERMISSION_SECTIONS = (
-    ("settings", "تنظیمات"),
     ("locks", "قفل‌ها"),
     ("group_locks", "قفل‌های گروه"),
     ("advanced_settings", "تنظیمات پیشرفته"),
@@ -781,12 +780,10 @@ def bot_permission_keyboard(chat_id: int, user_id: int) -> InlineKeyboardMarkup:
 def panel_section_feature(section: str) -> str | None:
     if section == "locks" or re.fullmatch(r"locks_[2-5]", section):
         return "locks"
-    if section in ("advanced_settings", "advanced_settings_last"):
+    if section == "advanced_settings_last":
         return "advanced_settings"
     if section in ("lists_1", "lists_2"):
         return "lists"
-    if section in ("core_permissions",):
-        return "settings"
     if section in ("admin_permissions", "admins"):
         return "admin_management"
     if section in BOT_PERMISSION_LABELS:
@@ -801,7 +798,6 @@ def command_bot_feature(update: Update) -> str | None:
     resolved = resolve_text_alias(raw)
     command = resolved[0] if resolved else raw.split(maxsplit=1)[0].split("@", 1)[0].lstrip("/").casefold()
     mapping = {
-        "settings": "settings",
         "lock": "locks", "link_enable": "locks", "link_disable": "locks",
         "username": "locks", "username_enable": "locks", "username_disable": "locks",
         "photo_enable": "locks", "photo_disable": "locks", "gif_enable": "locks", "gif_disable": "locks",
@@ -831,7 +827,7 @@ async def bot_feature_allowed(chat_id: int, user_id: int, feature: str, bot) -> 
         member = await bot.get_chat_member(chat_id, user_id)
     except TelegramError:
         return False
-    if member.status == ChatMemberStatus.CREATOR or str(member.status) == "creator":
+    if str(member.status) == "creator":
         return True
     if member.status != ChatMemberStatus.ADMINISTRATOR:
         return False
