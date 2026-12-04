@@ -70,7 +70,7 @@ PERSIAN_COMMAND_ALIASES = {
     "اشتراک": "subscription", "اتصال": "ping", "شناسه": "id",
     "شناسه گروه": "id", "آیدی": "id", "آمار کاربر": "id",
     "قفل لینک": "link_enable", "بازکردن لینک": "link_disable", "باز کردن لینک": "link_disable", "غیرفعال کردن قفل لینک": "link_disable",
-    "قفل یوزرنیم": "username_enable", "قفل_یوزرنیم": "username_enable", "بازکردن یوزرنیم": "username_disable", "باز کردن یوزرنیم": "username_disable", "بازکردن قفل یوزرنیم": "username_disable", "باز کردن قفل یوزرنیم": "username_disable", "غیرفعال کردن قفل یوزرنیم": "username_disable", "غیرفعال‌کردن قفل یوزرنیم": "username_disable", "حذف قفل یوزرنیم": "username_disable", "حذف اخطار": "clearwarn", "لغو اخطار": "clearwarn", "پاک کردن اخطار": "clearwarn",
+    "قفل یوزرنیم": "username_enable", "قفل_یوزرنیم": "username_enable", "قفل گیف": "gif_enable", "بازکردن گیف": "gif_disable", "باز کردن گیف": "gif_disable",
     "آمار": "report", "آمار گروه": "report",
     "شناسایی عضو": "member_report", "پرونده عضو": "member_report", "گزارش عضو": "member_report",
     "بررسی عضو": "suspicious_member_check", "آمار اعضا": "member_statistics",
@@ -110,7 +110,7 @@ def db() -> sqlite3.Connection:
 LOCK_PAGES = (
     (("link", "لینک"), ("forward", "فوروارد"), ("username", "یوزرنیم"), ("hashtag", "هشتگ")),
     (("persian", "فارسی"), ("english", "انگلیسی"), ("profanity", "فحش"), ("location", "موقعیت"), ("emoji", "ایموجی")),
-    (("text", "متن"), ("wallet", "کیف"), ("contact", "مخاطب"), ("photo", "عکس")),
+    (("text", "متن"), ("wallet", "کیف"), ("contact", "مخاطب"), ("photo", "عکس"), ("gif", "گیف")),
     (("video", "فیلم"), ("gif", "گیف"), ("voice", "صدا"), ("music", "موزیک"), ("game", "بازی")),
     (("sticker", "استیکر"), ("file", "فایل"), ("inline", "اینلاین"), ("selfie", "سلفی")),
 )
@@ -587,6 +587,7 @@ HELP_PAGES = [
     ("مدیریت اعضا | شناسایی", "برای پرونده و بررسی عضو، روی پیام او پاسخ بده و «پرونده عضو» یا «بررسی عضو» را بفرست. همچنین «آمار اعضا» و «اعضای فعال» گزارش گروه را نمایش می‌دهند."),
     ("قفل لینک", "با فعال‌سازی قفل لینک، پیام‌های دارای لینک معمولی یا هایپرلینک حذف یا طبق اقدام انتخاب‌شده مدیریت می‌شوند.\n\nنمونه مشابه: https://t.me/go\n\nدستورها:\n• قفل لینک — فعال‌سازی قفل با حالت پیش‌فرض حذف پیام\n• بازکردن لینک (یا باز کردن لینک) — غیرفعال‌سازی قفل\n\nتنظیم نوع برخورد: از مسیر تنظیمات ← قفل‌ها، روی قفل لینک بزن و یکی از حالت‌های حذف پیام، مسدودکردن، اخطار یا سکوت را انتخاب کن. این انتخاب برای پیام‌های دارای لینک اجرا می‌شود.\n\nسطح دسترسی: مدیران مجاز.\nموقعیت در فهرست: تنظیمات ← قفل چندوضعیتی ← صفحه اول.\nامتیاز دستور: ⭐️⭐️⭐️⭐️⭐️."),
     ("قفل یوزرنیم", "قفل یوزرنیم برای حذف پیام‌های حاوی تگ و منشن کانال یا کاربر مانند @username است.\n\nدستورها:\n• قفل یوزرنیم — فعال‌کردن قفل و حذف پیام‌های دارای یوزرنیم/منشن\n• باز کردن یوزرنیم (یا بازکردن یوزرنیم) — غیرفعال‌کردن این قفل\n\nسطح دسترسی: مدیران مجاز.\nموقعیت در فهرست: تنظیمات ← قفل‌ها ← صفحه اول.\nامتیاز دستور: ⭐️⭐️⭐️."),
+    ("قفل گیف", "┈┅┅━┃اطلاعات مهم┃━┅┅┈\n\n💡 توضیحات ├با فعال سازی قفل گیف تمامی پیام ها حاوی گیف ، حذف خواهند شد.\n\n📝 نمونه مشابه ├تصاویر با فرمت gif و انیمیشن‌های گیف تلگرام\n\n🧑‍💻 سطح دسترسی ├مدیران مجاز\n\n┈┅┅━┃دستورات┃━┅┅┈\n\n🔓 فعال سازی دستور :\n\n⅏ قفل گیف\n\n🔓 غیرفعال سازی دستور :\n\n⅏ بازکردن گیف\n\n┈┅┅━┃دانستنی┃━┅┅┈\n\n📌موقعیت در فهرست ◄ تنظیمات › قفل چند وضعیت › صفحه سوم\n\n🏅امتیاز دستور ◄ ⭐️⭐️⭐️⭐️"),
     ("خوشامدگویی و فیلتر", "مدیریت خوشامدگویی اعضای تازه‌وارد:\n• خوشامدگویی فعال — روشن‌کردن پیام ورود\n• خوشامدگویی غیرفعال — خاموش‌کردن پیام ورود\n• تنظیم خوشامدگویی متن شما — ذخیره پیام متنی؛ برای چند متن تصادفی، هر متن را در یک خط جداگانه بنویس یا با || جدا کن.\n• تنظیم خوشامدگویی با ریپلای به رسانه و نوشتن کپشن — ذخیره رسانه و کپشن آن\n• حذف خوشامدگویی — پاک‌کردن متن و رسانه ذخیره‌شده\n\nمتغیرها: {groupname} نام گروه، {firstname} نام، {lastname} نام خانوادگی، {username} یوزرنیم، {grouprules} توضیحات/قوانین گروه، {grouplink} لینک گروه، {userid} شناسه عضو و {time} زمان.\nموقعیت در فهرست: مدیریت ← صفحه آخر؛ موقعیت در پاکسازی: صفحه دوم.\n\nساخت پاسخ خودکار:\nفیلتر کلمه | پاسخ\nمثال: فیلتر سلام | سلام، خوش اومدی!\nبرای دیدن فیلترها «فیلترها» و برای حذف «حذف فیلتر کلمه» را بفرست."),
     ("امنیت و تحلیل", "در پنل امنیت، دکمه‌های ضداسپم، ضدسیل، قفل لینک و قفل فوروارد را روشن یا خاموش کن؛ وضعیت روی خود دکمه دیده می‌شود.\n\nبرای تحلیل موضوعات پیام، روی پیام عضو پاسخ بده و «تحلیل پیام» را بفرست. این قابلیت فقط الگوهای قابل مشاهده را بررسی می‌کند و شخصیت یا هویت واقعی افراد را تشخیص نمی‌دهد.")
 ]
@@ -862,6 +863,34 @@ async def username_lock_disable_command(update: Update, context: ContextTypes.DE
         return
     set_lock_action(chat.id, "username", 0)
     await update.effective_message.reply_text("قفل یوزرنیم غیرفعال شد.")
+
+async def gif_lock_enable_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await require_admin(update, context):
+        return
+    chat, message = update.effective_chat, update.effective_message
+    if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP) or not message:
+        return
+    try:
+        bot_member = await context.bot.get_chat_member(chat.id, context.bot.id)
+    except TelegramError:
+        await message.reply_text("مجوز حذف پیام‌های ربات بررسی نشد؛ دسترسی ربات را بررسی کن.")
+        return
+    if bot_member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator") or not getattr(bot_member, "can_delete_messages", False):
+        await message.reply_text("برای فعال‌کردن قفل گیف، ربات باید مجوز حذف پیام‌ها داشته باشد.")
+        return
+    set_lock_action(chat.id, "gif", 1)
+    await message.reply_text("قفل گیف فعال شد.")
+
+
+async def gif_lock_disable_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await require_admin(update, context):
+        return
+    chat, message = update.effective_chat, update.effective_message
+    if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP) or not message:
+        return
+    set_lock_action(chat.id, "gif", 0)
+    await message.reply_text("قفل گیف غیرفعال شد.")
+
 
 async def security_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if await require_admin(update, context): await show_panel(update, context, "security")
@@ -2468,7 +2497,7 @@ async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE)
         "welcome_enable": welcome_enable_command, "welcome_disable": welcome_disable_command,
         "welcome_set": welcome_set_command, "welcome_delete": welcome_delete_command,
         "link_enable": link_lock_enable_command, "link_disable": link_lock_disable_command,
-        "username_enable": username_lock_enable_command, "username_disable": username_lock_disable_command,
+        "username_enable": username_lock_enable_command, "username_disable": username_lock_disable_command, "gif_enable": gif_lock_enable_command, "gif_disable": gif_lock_disable_command,
         "unmute": unmute_command, "ban": ban_command, "unban": unban_command,
         "kick": kick_command, "list_mutes": list_mutes_command, "clear_mutes": clear_mutes_command,
         "list_bans": list_bans_command, "clear_bans": clear_bans_command,
