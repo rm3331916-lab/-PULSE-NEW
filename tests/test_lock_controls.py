@@ -109,6 +109,21 @@ class LockPanelTests(unittest.TestCase):
         message = fake_message(from_user=sender, text="سلام، حال شما چطوره؟")
         self.assertIn("username", bot2_app.message_lock_matches(message, "سلام، حال شما چطوره؟"))
 
+    def test_lock_action_notices_describe_link_mute_and_ban(self):
+        user = SimpleNamespace(id=123456, full_name="Test User", username="testuser")
+        mute_notice = bot2_app.lock_action_notice(user, "link", 4)
+        ban_notice = bot2_app.lock_action_notice(user, "link", 2)
+        self.assertIn("لینک‌های نامناسب", mute_notice)
+        self.assertIn("۱۰ دقیقه سکوت شد", mute_notice)
+        self.assertIn("لینک‌های نامناسب", ban_notice)
+        self.assertIn("از گروه مسدود شد", ban_notice)
+
+    def test_link_warning_notice_includes_persian_warning_count(self):
+        user = SimpleNamespace(id=123456, full_name="Test User", username="testuser")
+        notice = bot2_app.lock_warning_text(user, "link", 2)
+        self.assertIn("لینک‌های نامناسب", notice)
+        self.assertIn("تعداد اخطار: ۲", notice)
+
     def test_username_lock_does_not_match_sender_without_username(self):
         sender = SimpleNamespace(username=None)
         message = fake_message(from_user=sender, text="سلام")
