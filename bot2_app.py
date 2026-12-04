@@ -2099,6 +2099,24 @@ async def preinstall_gate(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     # Before installation or after expiry, the bot remains silent in this group.
     raise ApplicationHandlerStop
 
+async def delete_join_leave_service_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Automatically remove Telegram's own join/leave notices in installed groups."""
+    message = update.effective_message
+    chat = update.effective_chat
+    if not message or not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+        return
+    if not await is_group_installed(chat.id):
+        return
+    # Deliberately target only join/leave service notices. Welcome messages sent
+    # by this bot and pin/unpin notices are not included.
+    if not (getattr(message, "new_chat_members", None) or getattr(message, "left_chat_member", None)):
+        return
+    try:
+        await message.delete()
+    except TelegramError as exc:
+        LOG.warning("Could not delete join/leave service message in group %s: %s", chat.id, exc)
+
+
 async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     msg, chat = update.effective_message, update.effective_chat
     # Prefer the sender attached to the message itself; this is the Telegram
@@ -2387,6 +2405,15 @@ def register_handlers(application: Application) -> None:
     )
     application.add_handler(
         MessageHandler(filters.ALL & ~filters.StatusUpdate.ALL, moderation_handler),
+        group=-2,
+    )
+    # Automatically delete Telegram join/leave notices after installation.
+    # This runs before the welcome handler, which still sends the bot's own welcome.
+    application.add_handler(
+        MessageHandler(
+            filters.StatusUpdate.NEW_CHAT_MEMBERS | filters.StatusUpdate.LEFT_CHAT_MEMBER,
+            delete_join_leave_service_message,
+        ),
         group=-2,
     )
     application.add_handler(
