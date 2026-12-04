@@ -2280,16 +2280,16 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         elif data.startswith("forcejoin:"):
             required_feature = "force_join_settings"
         elif data.startswith(("botstatus:", "forwardstatus:")):
-            required_feature = "advanced_settings"
+            required_feature = "modes"
         elif data.startswith("toggle:"):
             required_feature = "security"
         elif data.startswith("stats:"):
-            required_feature = "stats"
+            required_feature = "report_dm"
         elif data.startswith("list:"):
             required_feature = "lists"
         elif data.startswith("do:"):
             action_name = data.split(":", 1)[1]
-            required_feature = "members" if action_name == "filters" else None
+            required_feature = "filters" if action_name == "filters" else None
         if required_feature and not await bot_feature_allowed(chat.id, q.from_user.id, required_feature, context.bot):
             await q.answer("مالک گروه دسترسی این بخش را برایت فعال نکرده است.", show_alert=True)
             return
