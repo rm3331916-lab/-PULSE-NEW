@@ -57,6 +57,7 @@ PERSIAN_COMMAND_ALIASES = {
     "شروع": "start", "راهنما": "help", "پنل": "panel", "نصب": "install", "لقب ربات": "nickname",
     "تنظیمات": "settings", "امنیت": "security", "مدیران": "admins", "ضد خیانت": "anti_betrayal",
     "ادمین": "admin_panel", "تنظیم ادمین": "admin_panel", "افزودن مدیر": "admin_panel",
+    "دسترسی مدیران": "admin_access", "دسترسی": "admin_access", "ویژه": "special_member", "لغو ویژه": "special_revoke",
     "حذف ادمین": "demote_admin", "حذف مدیر": "demote_admin", "promoteadmin": "admin_panel", "demoteadmin": "demote_admin",
     "مالک": "owner", "پشتیبانی": "support",
     "پاکسازی لیست سکوت": "clear_mutes", "لیست سکوت": "list_mutes",
@@ -642,6 +643,12 @@ def init_db() -> None:
             updated_by INTEGER NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY(chat_id,user_id)
         );
+        CREATE TABLE IF NOT EXISTS special_members(
+            chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
+            granted_by INTEGER NOT NULL, expires_at TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY(chat_id,user_id)
+        );
         CREATE INDEX IF NOT EXISTS idx_daily_activity_date
             ON daily_user_activity(chat_id,activity_date);
         """)
@@ -745,15 +752,36 @@ def is_owner(user_id: int) -> bool:
     return user_id == OWNER_ID
 
 
+BOT_PERMISSION_SECTIONS = (
+    ("locks", "قفل‌ها"), ("mute", "دسترسی سکوت"), ("warn", "دسترسی اخطار"),
+    ("ban", "دسترسی بن"), ("panel_access", "دسترسی پنل"), ("group_locks", "دسترسی قفل گروه"),
+    ("unban", "دسترسی رهایی"), ("pin", "دسترسی سنجاق"), ("modes", "دسترسی حالت‌ها"),
+    ("tag", "دسترسی تگ"), ("cleanup", "دسترسی پاکسازی"), ("report_dm", "دسترسی گزارش پیوی"),
+    ("filters", "دسترسی فیلتر"), ("configuration", "دسترسی پیکربندی"), ("welcome", "دسترسی خوش‌آمد"),
+    ("advanced_settings", "تنظیمات پیشرفته"), ("security", "امنیت و ضداسپم"),
+    ("members", "اعضا و فیلترها"), ("stats", "گزارش و آمار"), ("lists", "لیست‌ها"),
+)
+def bot_permissions_for(chat_id: int, user_id: int) -> dict:
+    result = {key: False for key, _ in BOT_PERMISSION_SECTIONS}
+    with db() as c:
+        row = c.execute("SELECT permissions_json FROM bot_admin_permissions WHERE chat_id=? AND user_id=?", (chat_id,user_id)).fetchone()
+    if row:
+        try:
+            stored = json.loads(row["permissions_json"] or "{}")
+            if isinstance(stored, dict):
+                result.update({key: bool(stored.get(key, False)) for key in result})
+        except (TypeError, ValueError):
+            pass
+    return result
+
 def panel_section_feature(section: str) -> str | None:
-    if section == "locks" or re.fullmatch(r"locks_[2-5]", section):
-        return "locks"
-    if section == "advanced_settings":
-        return None
-    if section == "advanced_settings_last":
-        return "advanced_settings"
-    if section in ("lists_1", "lists_2"):
-        return "lists"
+    if section == "locks" or re.fullmatch(r"locks_[2-5]", section): return "locks"
+    if section == "group_locks": return "group_locks"
+    if section in ("advanced_settings","advanced_settings_last","force_join_settings"): return "configuration"
+    if section == "security": return "security"
+    if section in ("lists_1","lists_2"): return "lists"
+    if section == "members": return "members"
+    if section == "stats": return "stats"
     return None
 
 def command_bot_feature(update: Update) -> str | None:
@@ -776,14 +804,15 @@ def command_bot_feature(update: Update) -> str | None:
         "filter": "members", "filters": "members", "unfilter": "members",
         "member_report": "members", "suspicious_member_check": "members",
         "member_statistics": "members", "active_members": "members", "member_topics": "members",
-        "warn": "group_locks", "mute": "group_locks", "unmute": "group_locks",
-        "ban": "group_locks", "unban": "group_locks", "kick": "group_locks",
-        "clearwarn": "group_locks", "list_mutes": "group_locks", "clear_mutes": "group_locks",
-        "list_bans": "group_locks", "clear_bans": "group_locks",
-        "list_warnings": "group_locks", "clear_warnings": "group_locks", "warning_config": "group_locks",
-        "welcome": "group_locks", "welcome_enable": "group_locks", "welcome_disable": "group_locks",
-        "welcome_set": "group_locks", "welcome_delete": "group_locks",
-        "report": "stats", "subscription": "subscription",
+        "warn": "warn", "mute": "mute", "unmute": "mute", "ban": "ban", "kick": "ban", "unban": "unban",
+        "clearwarn": "cleanup", "list_mutes": "cleanup", "clear_mutes": "cleanup",
+        "list_bans": "cleanup", "clear_bans": "cleanup", "list_warnings": "cleanup", "clear_warnings": "cleanup",
+        "warning_config": "configuration",
+        "welcome": "welcome", "welcome_enable": "welcome", "welcome_disable": "welcome",
+        "welcome_set": "welcome", "welcome_delete": "welcome",
+        "report": "report_dm", "subscription": "configuration",
+        "admin_panel": "admin_management", "admin_access": "admin_management",
+        "special_member": "admin_management", "special_revoke": "admin_management",
     }
     return mapping.get(command)
 
@@ -1550,6 +1579,35 @@ ADMIN_RIGHTS_FIELDS = (
     ("can_promote_members", "افزودن مدیر", False),
     ("can_manage_topics", "مدیریت موضوع‌ها", False),
 )
+def bot_permission_keyboard(chat_id: int, target_id: int) -> InlineKeyboardMarkup:
+    current = bot_permissions_for(chat_id, target_id)
+    rows = [[InlineKeyboardButton(f"{toggle(int(current.get(key, False)))} {label}", callback_data=f"adminbotperm:toggle:{target_id}:{key}")]
+            for key, label in BOT_PERMISSION_SECTIONS if key not in ("advanced_settings","security","members","stats","lists")]
+    rows.append([InlineKeyboardButton("تأیید و بستن", callback_data=f"adminbotperm:close:{target_id}")])
+    return InlineKeyboardMarkup(rows)
+
+def admin_access_keyboard() -> InlineKeyboardMarkup:
+    rows = [[InlineKeyboardButton(f"لغو {label} برای همه مدیران", callback_data=f"adminaccess:revoke:{key}")]
+            for key, label in BOT_PERMISSION_SECTIONS if key not in ("advanced_settings","security","members","stats","lists")]
+    rows.append([InlineKeyboardButton("لغو همه دسترسی‌های ربات برای همه مدیران", callback_data="adminaccess:revokeall")])
+    return InlineKeyboardMarkup(rows)
+
+def special_duration_keyboard(target_id: int) -> InlineKeyboardMarkup:
+    rows = [[InlineKeyboardButton(f"{h} ساعت", callback_data=f"special:set:{target_id}:{h}") for h in range(start,start+5)]
+            for start in (2,7)]
+    rows.append([InlineKeyboardButton("لغو ویژه", callback_data=f"special:revoke:{target_id}")])
+    return InlineKeyboardMarkup(rows)
+
+def is_special_member(chat_id: int, user_id: int) -> bool:
+    with db() as c:
+        row = c.execute("SELECT expires_at FROM special_members WHERE chat_id=? AND user_id=?", (chat_id,user_id)).fetchone()
+        if not row: return False
+        try: active = datetime.fromisoformat(row["expires_at"]) > datetime.now(timezone.utc)
+        except (TypeError,ValueError): active = False
+        if not active:
+            c.execute("DELETE FROM special_members WHERE chat_id=? AND user_id=?", (chat_id,user_id)); c.commit()
+        return active
+
 def admin_rights_keyboard(chat_id: int, target_id: int) -> InlineKeyboardMarkup:
     with db() as c:
         row = c.execute("SELECT rights_json FROM pending_admin_changes WHERE chat_id=? AND user_id=?", (chat_id, target_id)).fetchone()
