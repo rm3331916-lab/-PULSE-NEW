@@ -1015,6 +1015,9 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 await q.message.reply_text("عضویت در کانال برای اجرای دستورات مدیریتی الزامی است.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("عضویت در کانال PULSE", url=CHANNEL_JOIN_URL)]]))
             return
     if data.startswith("lock:"):
+        if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+            await q.answer("این بخش فقط داخل گروه قابل استفاده است.", show_alert=True)
+            return
         parts = data.split(":")
         try:
             if parts[1] == "page" and len(parts) == 3:
