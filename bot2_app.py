@@ -1594,40 +1594,40 @@ def forget_moderation(chat_id: int, user_id: int, kind: str) -> None:
 
 
 async def restore_member_permissions(bot, chat_id: int, user_id: int) -> None:
-    """Lift Telegram's send restriction using the Bot API's permission implication rules."""
-    # Telegram documents can_send_messages=True as implying the other send
-    # permissions when independent permissions are disabled. This is the
-    # canonical unrestrict operation and avoids retaining a stale mute.
+    """Remove a member-specific restriction while respecting the group's default permissions."""
+    chat = await bot.get_chat(chat_id)
+    defaults = getattr(chat, "permissions", None)
+    permission_fields = (
+        "can_send_messages",
+        "can_send_audios",
+        "can_send_documents",
+        "can_send_photos",
+        "can_send_videos",
+        "can_send_video_notes",
+        "can_send_voice_notes",
+        "can_send_polls",
+        "can_send_other_messages",
+        "can_add_web_page_previews",
+    )
+    # Restore the group's actual defaults, not a partial permission object.
+    # This clears every media/text restriction applied specifically to the member
+    # without overriding restrictions configured for the whole group.
+    restored = {
+        field: (getattr(defaults, field, True) is not False) if defaults else True
+        for field in permission_fields
+    }
     await bot.restrict_chat_member(
         chat_id,
         user_id,
-        permissions=ChatPermissions(can_send_messages=True),
-        use_independent_chat_permissions=False,
+        permissions=ChatPermissions(**restored),
+        use_independent_chat_permissions=True,
     )
     member = await bot.get_chat_member(chat_id, user_id)
-    if not getattr(member, "can_send_messages", True):
-        # Retry with every send capability explicitly enabled for older clients/
-        # groups where the implication behavior does not clear the restriction.
-        await bot.restrict_chat_member(
-            chat_id,
-            user_id,
-            permissions=ChatPermissions(
-                can_send_messages=True,
-                can_send_audios=True,
-                can_send_documents=True,
-                can_send_photos=True,
-                can_send_videos=True,
-                can_send_video_notes=True,
-                can_send_voice_notes=True,
-                can_send_polls=True,
-                can_send_other_messages=True,
-                can_add_web_page_previews=True,
-            ),
-            use_independent_chat_permissions=True,
-        )
-        member = await bot.get_chat_member(chat_id, user_id)
-    if not getattr(member, "can_send_messages", True):
-        raise RuntimeError("Telegram still reports this member as unable to send messages")
+    if member.status == ChatMemberStatus.RESTRICTED:
+        actual = getattr(member, "can_send_messages", None)
+        expected = restored["can_send_messages"]
+        if actual is False or (expected and actual is False):
+            raise RuntimeError("Telegram still reports this member as unable to send messages")
 
 
 async def known_moderation_members(chat_id: int, context, kind: str) -> list[dict]:
@@ -1912,7 +1912,10 @@ async def unmute_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             # Remove a stale local entry, but never claim that a mute was lifted
             # when Telegram says the member can already send messages.
             forget_moderation(chat_id, target.id, "mute")
-            await update.effective_message.reply_text("کاربر در لیست سکوت نبود")
+            await update.effective_message.reply_text(
+                f"کاربر{target_mention(target)} در لیست سکوت نبود.",
+                parse_mode="HTML",
+            )
             return
 
         await restore_member_permissions(context.bot, chat_id, target.id)
