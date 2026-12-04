@@ -143,53 +143,55 @@ def set_lock_action(chat_id: int, key: str, action: int) -> None:
             c.execute("UPDATE group_settings SET lock_forward=? WHERE chat_id=?", (int(action != 0), chat_id))
         c.commit()
 
-def message_lock_match(msg, text: str) -> Optional[str]:
-    """Return the first enabled lock category matching a Telegram message."""
+def message_lock_matches(msg, text: str) -> list[str]:
+    """Return all message categories that match, from most specific to broadest."""
+    matches = []
     if msg.forward_origin is not None:
-        return "forward"
-    if re.search(r"(?:https?://|t\\.me/|www\\.)", text, re.I) or any(
-        entity.type in (MessageEntity.URL, MessageEntity.TEXT_LINK) for entity in (msg.entities or []) + (msg.caption_entities or [])
+        matches.append("forward")
+    entities = (msg.entities or []) + (msg.caption_entities or [])
+    if re.search(r"(?:https?://|t\.me/|www\.)", text, re.I) or any(
+        entity.type in (MessageEntity.URL, MessageEntity.TEXT_LINK) for entity in entities
     ):
-        return "link"
-    if re.search(r"(?<![\\w])@[A-Za-z0-9_]{5,32}\\b", text):
-        return "username"
-    if re.search(r"#[\\wآ-ی]+", text):
-        return "hashtag"
+        matches.append("link")
+    if re.search(r"(?<![\w])@[A-Za-z0-9_]{5,32}\b", text):
+        matches.append("username")
+    if re.search(r"#[\wآ-ی]+", text):
+        matches.append("hashtag")
     if re.search(r"[آ-ی]", text):
-        return "persian"
+        matches.append("persian")
     if re.search(r"[A-Za-z]", text):
-        return "english"
-    if re.search(r"(?:کیف[\\u200c ]?پول|wallet)", text, re.I):
-        return "wallet"
+        matches.append("english")
+    if re.search(r"(?:کیف[\u200c ]?پول|wallet)", text, re.I):
+        matches.append("wallet")
     if getattr(msg, "location", None) is not None or getattr(msg, "venue", None) is not None:
-        return "location"
-    if re.search(r"[\\U0001F300-\\U0001FAFF\\u2600-\\u27BF]", text):
-        return "emoji"
+        matches.append("location")
+    if re.search(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]", text):
+        matches.append("emoji")
     if re.search(r"(?:کص|کس|کیر|جنده|حرومزاده|fuck|shit|bitch)", text, re.I):
-        return "profanity"
+        matches.append("profanity")
     if getattr(msg, "contact", None) is not None:
-        return "contact"
+        matches.append("contact")
     if getattr(msg, "photo", None):
-        return "photo"
+        matches.append("photo")
     if getattr(msg, "video", None):
-        return "video"
+        matches.append("video")
     if getattr(msg, "voice", None):
-        return "voice"
+        matches.append("voice")
     if getattr(msg, "audio", None):
-        return "music"
+        matches.append("music")
     if getattr(msg, "game", None) is not None:
-        return "game"
+        matches.append("game")
     if getattr(msg, "sticker", None) is not None:
-        return "sticker"
+        matches.append("sticker")
     if getattr(msg, "document", None) is not None:
-        return "file"
+        matches.append("file")
     if getattr(msg, "via_bot", None) is not None:
-        return "inline"
+        matches.append("inline")
     if getattr(msg, "video_note", None) is not None:
-        return "selfie"
-    if getattr(msg, "text", None):
-        return "text"
-    return None
+        matches.append("selfie")
+    if getattr(msg, "text", None) or getattr(msg, "caption", None):
+        matches.append("text")
+    return matches
 
 def init_db() -> None:
     with db() as c:
@@ -251,11 +253,12 @@ def init_db() -> None:
             pass
         for field in LOCK_ACTION_FIELDS.values():
             try:
-                c.execute(f"ALTER TABLE group_settings ADD COLUMN {field} INTEGER NOT NULL DEFAULT 0")
+                c.execute(f"ALTER TABLE group_settings ADD COLUMN {field} INTEGER NOT NULL DEFAULT {1 if field == 'lock_link_action' else 0}")
             except sqlite3.OperationalError:
                 pass
         # Preserve the old binary link/forward settings as the delete-message action.
         c.execute("UPDATE group_settings SET lock_link_action=1 WHERE lock_links=1 AND lock_link_action=0")
+        c.execute("UPDATE group_settings SET lock_links=1 WHERE lock_link_action=1")
         c.execute("UPDATE group_settings SET lock_forward_action=1 WHERE lock_forward=1 AND lock_forward_action=0")
         c.commit()
 
@@ -1464,11 +1467,11 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
         q.popleft()
     reason: Optional[str] = None
     action = 0
-    lock_key = message_lock_match(msg, text)
-    if lock_key:
-        action = int(s.get(LOCK_ACTION_FIELDS[lock_key], 0) or 0)
-        if action:
-            reason = lock_key
+    for lock_key in message_lock_matches(msg, text):
+        selected_action = int(s.get(LOCK_ACTION_FIELDS[lock_key], 0) or 0)
+        if selected_action:
+            reason, action = lock_key, selected_action
+            break
     if not reason and s.get("anti_flood",1) and len(q) >= FLOOD_LIMIT:
         reason, action = "flood", 1
     if not reason and s.get("anti_spam",1):
