@@ -14,6 +14,8 @@ def buttons(markup):
 def fake_message(**overrides):
     values = {
         "forward_origin": None,
+        "from_user": None,
+        "sender_chat": None,
         "entities": None,
         "caption_entities": None,
         "text": None,
@@ -101,6 +103,21 @@ class LockPanelTests(unittest.TestCase):
         for value, expected in cases:
             with self.subTest(value=value):
                 self.assertIn(expected, bot2_app.message_lock_matches(fake_message(text=value), value))
+
+    def test_username_lock_detects_sender_profile_username_without_text_mention(self):
+        sender = SimpleNamespace(username="A2HAD5")
+        message = fake_message(from_user=sender, text="سلام، حال شما چطوره؟")
+        self.assertIn("username", bot2_app.message_lock_matches(message, "سلام، حال شما چطوره؟"))
+
+    def test_username_lock_does_not_match_sender_without_username(self):
+        sender = SimpleNamespace(username=None)
+        message = fake_message(from_user=sender, text="سلام")
+        self.assertNotIn("username", bot2_app.message_lock_matches(message, "سلام"))
+
+    def test_username_lock_detects_sender_chat_username(self):
+        sender_chat = SimpleNamespace(username="PublicGroup")
+        message = fake_message(sender_chat=sender_chat, text="پیام از طرف گروه")
+        self.assertIn("username", bot2_app.message_lock_matches(message, "پیام از طرف گروه"))
 
     def test_username_lock_detects_telegram_mention_entity(self):
         entity = bot2_app.MessageEntity(type=bot2_app.MessageEntity.MENTION, offset=0, length=7)
