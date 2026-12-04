@@ -384,7 +384,7 @@ async def is_group_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         return False
     try:
         member = await context.bot.get_chat_member(chat.id, user.id)
-        return member.status in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.CREATOR)
+        return member.status in (ChatMemberStatus.ADMINISTRATOR, "creator")
     except TelegramError:
         return False
 
@@ -514,7 +514,7 @@ def admin_permission_line(member) -> str:
         ("مدیریت گروه", "can_manage_chat"),
         ("تغییر اطلاعات", "can_change_info"),
     )
-    is_owner_member = getattr(member, "status", None) == ChatMemberStatus.CREATOR
+    is_owner_member = getattr(member, "status", None) == "creator"
     lines = [f"{label}: {'★' if is_owner_member or getattr(member, key, False) else '☆'}"
              for label, key in permissions]
     return f'<a href="tg://user?id={user.id}">{name}</a>\\n' + " | ".join(lines)
@@ -569,10 +569,10 @@ async def install_command(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     try:
         bot_member = await context.bot.get_chat_member(chat.id, context.bot.id)
         channel_bot_member = await context.bot.get_chat_member(CHANNEL_ID, context.bot.id)
-        if bot_member.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.CREATOR):
+        if bot_member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator"):
             await message.reply_text("برای نصب، ابتدا ربات را در گروه مدیر کن.")
             return
-        if channel_bot_member.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.CREATOR):
+        if channel_bot_member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator"):
             await message.reply_text("ربات باید در کانال رسمی PULSE ادمین باشد تا عضویت کاربران را بررسی کند.")
             return
     except TelegramError as exc:
@@ -684,7 +684,7 @@ async def show_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         ).fetchone()
     rank = next((i for i, row in enumerate(rank_rows, 1) if row["user_id"] == target.id), None)
     status_map = {
-        ChatMemberStatus.CREATOR: "مالک گروه",
+        "creator": "مالک گروه",
         ChatMemberStatus.ADMINISTRATOR: "مدیر",
         ChatMemberStatus.MEMBER: "فرد عادی",
         ChatMemberStatus.RESTRICTED: "محدودشده",
@@ -1088,7 +1088,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             return
         try:
             member = await context.bot.get_chat_member(chat.id, q.from_user.id)
-            is_admin = member.status in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.CREATOR) or is_owner(q.from_user.id)
+            is_admin = member.status in (ChatMemberStatus.ADMINISTRATOR, "creator") or is_owner(q.from_user.id)
         except TelegramError:
             is_admin = False
         if not is_admin:
@@ -1137,7 +1137,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                         )
                         return
                     required = "can_delete_messages" if action == 1 else "can_restrict_members"
-                    if bot_member.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.CREATOR) or not getattr(bot_member, required, False):
+                    if bot_member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator") or not getattr(bot_member, required, False):
                         permission_label = "حذف پیام‌ها" if action == 1 else "محدودکردن و اخراج اعضا"
                         await q.edit_message_text(
                             panel_header(f"قفل {LOCK_REASON_LABELS[key]}", Update(update.update_id, callback_query=q),
@@ -1197,7 +1197,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
             return
         member = await context.bot.get_chat_member(chat.id, q.from_user.id)
-        if member.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.CREATOR) and not is_owner(q.from_user.id):
+        if member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator") and not is_owner(q.from_user.id):
             return
         if data == "stats:home":
             view, page = "home", 0
@@ -1215,7 +1215,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         section = data.split(":",1)[1]
         if chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
             member = await context.bot.get_chat_member(chat.id, q.from_user.id)
-            if member.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.CREATOR) and not is_owner(q.from_user.id):
+            if member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator") and not is_owner(q.from_user.id):
                 return
         fake = Update(update.update_id, callback_query=q)
         await show_panel(fake, context, section)
@@ -1225,7 +1225,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             await q.answer("این تنظیم فقط داخل گروه قابل تغییر است.", show_alert=True)
             return
         member = await context.bot.get_chat_member(chat.id, q.from_user.id)
-        if member.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.CREATOR) and not is_owner(q.from_user.id):
+        if member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator") and not is_owner(q.from_user.id):
             return
         parts = data.split(":")
         key = parts[1]
@@ -1359,7 +1359,7 @@ async def target_or_silent(update: Update, context: ContextTypes.DEFAULT_TYPE, p
         except TelegramError:
             await update.effective_message.reply_text("مقام کاربر در گروه قابل بررسی نیست؛ اقدامی انجام نشد.")
             return None
-        if member.status in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.CREATOR):
+        if member.status in (ChatMemberStatus.ADMINISTRATOR, "creator"):
             await update.effective_message.reply_text(
                 f"{target_mention(target)} در ربات مقام دارد. این دستور امکان‌پذیر نیست.",
                 parse_mode="HTML",
@@ -1601,7 +1601,7 @@ async def preinstall_gate(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         if user and message and message.text and (message.text.startswith("/") or resolve_text_alias(message.text) is not None):
             try:
                 member = await context.bot.get_chat_member(chat.id, user.id)
-                admin_sender = member.status in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.CREATOR) or is_owner(user.id)
+                admin_sender = member.status in (ChatMemberStatus.ADMINISTRATOR, "creator") or is_owner(user.id)
             except TelegramError:
                 admin_sender = False
             if admin_sender and not await is_channel_member(user.id, context.bot):
@@ -1656,7 +1656,7 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
         LOG.warning("Could not refresh admin list for %s; checking sender directly: %s", chat.id, exc)
         try:
             sender_member = await context.bot.get_chat_member(chat.id, user.id)
-            if sender_member.status in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.CREATOR):
+            if sender_member.status in (ChatMemberStatus.ADMINISTRATOR, "creator"):
                 return
         except TelegramError as member_exc:
             LOG.warning("Could not verify sender %s in %s; moderation skipped: %s", user.id, chat.id, member_exc)
@@ -1808,7 +1808,7 @@ async def welcome_new_members(update: Update, context: ContextTypes.DEFAULT_TYPE
             if s.get("auto_kick_bots", 1) and not is_owner(member.id):
                 try:
                     joined_member = await context.bot.get_chat_member(chat.id, member.id)
-                    if joined_member.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.CREATOR):
+                    if joined_member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator"):
                         await context.bot.ban_chat_member(chat.id, member.id)
                         await context.bot.unban_chat_member(chat.id, member.id, only_if_banned=True)
                         LOG.info("Removed non-admin Telegram bot %s from group %s", member.id, chat.id)
