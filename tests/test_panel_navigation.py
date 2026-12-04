@@ -19,7 +19,7 @@ class PanelNavigationTests(unittest.TestCase):
     def test_main_menu_exact_order(self):
         self.assertEqual(
             [label for label, _ in MAIN_PANEL_ITEMS],
-            ["لیست ها", "DIGIANTI", "تنظیمات", "راهنما", "پشتیبانی", "سخنگو و فان", "تایید و بستن"],
+            ["لیست ها", "DIGIANTI", "تنظیمات", "راهنما", "پشتیبانی", "تایید و بستن"],
         )
         self.assertEqual(len(labels(main_keyboard())), 7)
         self.assertEqual(callbacks(main_keyboard())[-1], "panel:close")
