@@ -185,6 +185,16 @@ class LockPanelTests(unittest.TestCase):
         message = fake_message(sender_chat=sender_chat, text="پیام از طرف گروه")
         self.assertNotIn("username", bot2_app.message_lock_matches(message, "پیام از طرف گروه"))
 
+    def test_username_lock_handles_tuple_entities_from_telegram(self):
+        entity = bot2_app.MessageEntity(type=bot2_app.MessageEntity.MENTION, offset=0, length=7)
+        message = fake_message(text="@A2HAD5", entities=(entity,), caption_entities=())
+        self.assertIn("username", bot2_app.message_lock_matches(message, "@A2HAD5"))
+
+    def test_username_lock_handles_mixed_tuple_and_list_entities(self):
+        entity = bot2_app.MessageEntity(type=bot2_app.MessageEntity.MENTION, offset=0, length=7)
+        message = fake_message(text="@A2HAD5", entities=(entity,), caption_entities=[entity])
+        self.assertIn("username", bot2_app.message_lock_matches(message, "@A2HAD5"))
+
     def test_username_lock_detects_telegram_mention_entity(self):
         entity = bot2_app.MessageEntity(type=bot2_app.MessageEntity.MENTION, offset=0, length=7)
         message = fake_message(text="@A2HAD5", entities=[entity])
