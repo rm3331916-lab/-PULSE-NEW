@@ -24,7 +24,7 @@ class LockWarningMessageTests(unittest.TestCase):
     def test_failed_third_warning_explains_missing_permission(self):
         message = bot2_app.lock_warning_text(self.user, "forward", 3, kick_failed=True)
         self.assertIn("به دلیل قفل فوروارد اخطار گرفت", message)
-        self.assertIn("تعداد اخطار: 3", message)
+        self.assertIn("تعداد اخطار: ۳", message)
         self.assertIn("اخراج از گروه انجام نشد", message)
 
 
