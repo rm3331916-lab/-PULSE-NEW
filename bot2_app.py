@@ -56,7 +56,7 @@ PERSIAN_COMMAND_ALIASES = {
     "شروع": "start", "راهنما": "help", "پنل": "panel", "نصب": "install", "لقب ربات": "nickname",
     "تنظیمات": "settings", "امنیت": "security", "مدیران": "admins",
     "دسترسی": "permissions", "مالک": "owner", "پشتیبانی": "support",
-    "اخطار": "warn", "سکوت": "mute", "سکوت دقیقه‌ای": "mute", "سکوت ساعتی": "mute", "رفع سکوت": "unmute",
+    "اخطار": "warn", "سکوت": "mute", "رفع سکوت": "unmute",
     "بن": "ban", "مسدود": "ban", "مسدودسازی": "ban", "رفع مسدودی": "unban", "سیک": "kick", "اخراج": "kick",
     "خوشامدگویی": "welcome", "فیلتر": "filter", "فیلترها": "filters",
     "حذف فیلتر": "unfilter", "قفل": "lock", "گزارش": "report",
@@ -1452,7 +1452,7 @@ async def target_or_silent(update: Update, context: ContextTypes.DEFAULT_TYPE, p
                 "نقش کاربر در گروه قابل بررسی نیست؛ اقدامی انجام نشد."
             )
             return None
-        if member.status in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER, "creator"):
+        if member.status in (ChatMemberStatus.ADMINISTRATOR, "creator"):
             await update.effective_message.reply_text(
                 f"{target_mention(target)} مدیر گروه است و قابل مدیریت نیست.",
                 parse_mode="HTML",
@@ -1529,7 +1529,13 @@ async def mute_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     target = await target_or_silent(update, context, protect_group_admins=True)
     if not target:
         return
-    has_reply = bool(update.effective_message and update.effective_message.reply_to_message)
+    has_reply = bool(
+        update.effective_message
+        and (
+            update.effective_message.reply_to_message
+            or any(entity.type == MessageEntity.TEXT_MENTION for entity in (update.effective_message.entities or []))
+        )
+    )
     minutes, duration_label = mute_duration(context.args or [], has_reply=has_reply)
     until = datetime.now(timezone.utc) + timedelta(minutes=minutes)
     try:
