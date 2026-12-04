@@ -104,10 +104,21 @@ class LockPanelTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertIn(expected, bot2_app.message_lock_matches(fake_message(text=value), value))
 
-    def test_username_lock_detects_sender_profile_username_without_text_mention(self):
+    def test_username_lock_ignores_senders_own_profile_username(self):
         sender = SimpleNamespace(username="A2HAD5")
         message = fake_message(from_user=sender, text="سلام، حال شما چطوره؟")
-        self.assertIn("username", bot2_app.message_lock_matches(message, "سلام، حال شما چطوره؟"))
+        self.assertNotIn("username", bot2_app.message_lock_matches(message, "سلام، حال شما چطوره؟"))
+
+    def test_username_lock_ignores_sender_chat_username(self):
+        sender_chat = SimpleNamespace(username="PublicGroup")
+        message = fake_message(sender_chat=sender_chat, text="پیام معمولی")
+        self.assertNotIn("username", bot2_app.message_lock_matches(message, "پیام معمولی"))
+
+    def test_username_lock_still_detects_other_users_username_in_message(self):
+        sender = SimpleNamespace(username="messageauthor")
+        value = "این شخص رو ببین @A2HAD5"
+        message = fake_message(from_user=sender, text=value)
+        self.assertIn("username", bot2_app.message_lock_matches(message, value))
 
     def test_lock_action_notices_describe_link_mute_and_ban(self):
         user = SimpleNamespace(id=123456, full_name="Test User", username="testuser")
