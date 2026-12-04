@@ -559,6 +559,12 @@ def init_db() -> None:
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY(chat_id,user_id,kind)
         );
+        CREATE TABLE IF NOT EXISTS tabchi_signals(
+            chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
+            username TEXT, full_name TEXT NOT NULL DEFAULT '',
+            reason TEXT NOT NULL, last_seen TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY(chat_id,user_id)
+        );
         CREATE TABLE IF NOT EXISTS seen_members(
             chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
             username TEXT, full_name TEXT NOT NULL DEFAULT '',
@@ -1074,19 +1080,12 @@ MAIN_PANEL_ITEMS = [
     ("تایید و بستن", "panel:close"),
 ]
 LIST_PAGE_1 = [
-    ("پیکربندی", "configuration"), ("22:50", "time_2250"),
-    ("مالكين 1", "owners"), ("مدیران", "admins"),
-    ("اعضای ویژه", "special_members"), ("لیست اخطار", "warnings"),
-    ("بن شده ها", "banned"), ("سکوت شده ها", "muted"),
-    ("فعالیت مدیران", "admin_activity"),
+    ("لیست بن", "banned"),
+    ("لیست سکوت", "muted"),
+    ("لیست اخطار", "warnings"),
+    ("لیست تبچی", "tabchi"),
 ]
-LIST_PAGE_2 = [
-    ("اشتراک لینک", "link_subscription"), ("قوانین گروه", "group_rules"),
-    ("اعضا معاف از جوين", "join_exempt"), ("اطلاعات تکمیلی", "extra_info"),
-    ("آمار چت", "chat_stats"), ("آمار ادد", "add_stats"),
-    ("لیست تک", "single_list"), ("اعضا معاف از ادد", "add_exempt"),
-    ("ورود ممنوع", "blocked_entry"), ("فیلتر کلمات", "word_filters"),
-]
+LIST_PAGE_2 = []
 
 def _button_rows(items, width=2):
     rows = []
@@ -1099,16 +1098,9 @@ def main_keyboard(owner: bool = False) -> InlineKeyboardMarkup:
     # The owner console remains available only through the owner command.
     return InlineKeyboardMarkup(_button_rows(MAIN_PANEL_ITEMS, 1))
 
-def list_page_keyboard(page: int) -> InlineKeyboardMarkup:
-    page = 2 if page == 2 else 1
-    items = LIST_PAGE_1 if page == 1 else LIST_PAGE_2
-    rows = _button_rows([(label, f"list:{key}") for label, key in items], 2)
-    if page == 1:
-        rows.append([InlineKeyboardButton(fancy_button_label("صفحه قبل"), callback_data="panel:home"),
-                     InlineKeyboardButton(fancy_button_label("صفحه بعد"), callback_data="panel:lists_2")])
-    else:
-        rows.append([InlineKeyboardButton(fancy_button_label("صفحه قبل"), callback_data="panel:lists_1"),
-                     InlineKeyboardButton(fancy_button_label("تایید و برگشت"), callback_data="panel:home")])
+def list_page_keyboard(page: int = 1) -> InlineKeyboardMarkup:
+    rows = _button_rows([(label, f"list:{key}") for label, key in LIST_PAGE_1], 2)
+    rows.append([InlineKeyboardButton(fancy_button_label("بازگشت به پنل"), callback_data="panel:home")])
     return InlineKeyboardMarkup(rows)
 
 SETTINGS_ITEMS = [
@@ -1760,12 +1752,9 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
     if section == "home":
         text = panel_header("پنل مدیریت PULSE", update, "بخش موردنظر را انتخاب کن.")
         markup = main_keyboard(owner)
-    elif section == "lists_1":
-        text = panel_header("لیست ها | صفحه ۱ از ۲", update, "فهرست موردنظر را انتخاب کن.")
+    elif section in ("lists_1", "lists_2"):
+        text = panel_header("لیست‌های گروه", update, "فهرست موردنظر را انتخاب کن. اطلاعات هر فهرست از سوابق ثبت‌شده گروه خوانده می‌شود.")
         markup = list_page_keyboard(1)
-    elif section == "lists_2":
-        text = panel_header("لیست ها | صفحه ۲ از ۲", update, "فهرست موردنظر را انتخاب کن.")
-        markup = list_page_keyboard(2)
     elif section == "settings":
         text = panel_header("تنظیمات PULSE", update, "یکی از بخش‌های تنظیمات را انتخاب کن.")
         markup = settings_keyboard()
@@ -2254,8 +2243,48 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             title = labels.get(action, "فهرست")
             if action == "warnings":
                 with db() as c:
-                    rows = c.execute("SELECT user_id,count FROM warnings WHERE chat_id=? AND count>0 ORDER BY count DESC LIMIT 30", (chat.id,)).fetchall()
-                detail = "\n".join(f"• <code>{row['user_id']}</code> — {row['count']}" for row in rows) or "فهرست اخطار خالی است."
+                    rows = c.execute(
+                        "SELECT w.user_id,w.count,COALESCE(s.full_name,'') AS full_name,s.username "
+                        "FROM warnings w LEFT JOIN seen_members s ON s.chat_id=w.chat_id AND s.user_id=w.user_id "
+                        "WHERE w.chat_id=? AND w.count>0 ORDER BY w.count DESC LIMIT 50", (chat.id,)
+                    ).fetchall()
+                detail = "\n".join(
+                    f"• {html.escape(row['full_name'] or ('@'+row['username'] if row['username'] else str(row['user_id'])))} "
+                    f"— {persian_digits(row['count'])} اخطار"
+                    for row in rows
+                ) or "فهرست اخطار خالی است."
+            elif action in ("banned", "muted"):
+                kind = "ban" if action == "banned" else "mute"
+                with db() as c:
+                    rows = c.execute(
+                        "SELECT m.user_id,m.until_at,COALESCE(m.full_name,s.full_name,'') AS full_name,"
+                        "COALESCE(m.username,s.username) AS username "
+                        "FROM moderation_records m LEFT JOIN seen_members s "
+                        "ON s.chat_id=m.chat_id AND s.user_id=m.user_id "
+                        "WHERE m.chat_id=? AND m.kind=? ORDER BY m.updated_at DESC LIMIT 50",
+                        (chat.id, kind)
+                    ).fetchall()
+                detail = "\n".join(
+                    f"• {html.escape(row['full_name'] or ('@'+row['username'] if row['username'] else str(row['user_id'])))} "
+                    f"(<code>{row['user_id']}</code>)"
+                    + (f" — تا {html.escape(row['until_at'][:16].replace('T',' '))}" if row['until_at'] else "")
+                    for row in rows
+                ) or ("فهرست بن خالی است." if kind == "ban" else "فهرست سکوت خالی است.")
+            elif action == "tabchi":
+                with db() as c:
+                    rows = c.execute(
+                        "SELECT user_id,username,full_name,reason,last_seen FROM tabchi_signals "
+                        "WHERE chat_id=? ORDER BY last_seen DESC LIMIT 50", (chat.id,)
+                    ).fetchall()
+                detail = (
+                    "این فهرست حساب‌هایی را نشان می‌دهد که پیام‌هایشان با الگوهای ضداسپم ربات تطبیق داشته؛ "
+                    "این نشانه به‌تنهایی اثبات جعلی یا غیررسمی بودن حساب نیست.\n\n"
+                    + "\n".join(
+                        f"• {html.escape(row['full_name'] or ('@'+row['username'] if row['username'] else str(row['user_id'])))} "
+                        f"— {html.escape(row['reason'])}"
+                        for row in rows
+                    )
+                ) if rows else "هنوز حسابی بر اساس نشانه‌های ضداسپم ثبت نشده است."
             elif action == "word_filters":
                 with db() as c:
                     rows = c.execute("SELECT keyword,response FROM filters WHERE chat_id=? ORDER BY keyword LIMIT 30", (chat.id,)).fetchall()
@@ -3333,6 +3362,16 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
                     "AI moderation matched chat=%s user=%s category=%s confidence=%.2f",
                     chat.id, user.id, ai_result.category, ai_result.confidence,
                 )
+    if reason in ("spam", "repeat", "ai_spam"):
+        signal_reason = {"spam": "الگوی پیام تبلیغاتی/اسپم", "repeat": "تکرار پیام", "ai_spam": "تشخیص اسپم با اطمینان بالا"}[reason]
+        with db() as c:
+            c.execute(
+                "INSERT INTO tabchi_signals(chat_id,user_id,username,full_name,reason,last_seen) "
+                "VALUES(?,?,?,?,?,CURRENT_TIMESTAMP) ON CONFLICT(chat_id,user_id) DO UPDATE SET "
+                "username=excluded.username,full_name=excluded.full_name,reason=excluded.reason,last_seen=CURRENT_TIMESTAMP",
+                (chat.id, user.id, user.username, user.full_name or "", signal_reason),
+            )
+            c.commit()
     if not reason:
         # Exact keyword filters are local lookups and never call AI.
         if text:
