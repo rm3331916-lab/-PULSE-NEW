@@ -2250,11 +2250,9 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 permissions.append(label + (": دارد" if getattr(bot_member, attr, False) else ": ندارد"))
             photo = getattr(group, "photo", None)
             details = (f"<b>نصب PULSE با موفقیت فعال شد</b>\n\nنام گروه: {html.escape(group.title or chat.title or '---')}\nشناسه گروه: <code>{chat.id}</code>\nلینک گروه: {html.escape(invite_text)}\nاشتراک: {plan}\nتاریخ پایان: {expiry.astimezone(STATS_TIMEZONE).strftime('%Y/%m/%d %H:%M')}\n\n<b>دسترسی‌های ربات</b>\n" + "\n".join("• " + html.escape(x) for x in permissions))
-            if photo:
-                await q.message.reply_photo(photo=photo.big_file_id, caption=details, parse_mode="HTML")
-                await q.message.delete()
-            else:
-                await q.edit_message_text(details, parse_mode="HTML", disable_web_page_preview=True)
+            # ChatPhoto is a profile-photo object, not a sendable photo payload.
+            # Show the complete installation report as text to avoid a chatphoto send error.
+            await q.edit_message_text(details, parse_mode="HTML", disable_web_page_preview=True)
         except TelegramError as exc:
             LOG.warning("Installed group %s but could not display full group report: %s", chat.id, exc)
             await q.edit_message_text(f"اشتراک {plan} برای گروه ثبت شد و نصب فعال است. شناسه گروه: <code>{chat.id}</code>\nتاریخ پایان: {expiry.isoformat()}", parse_mode="HTML")
@@ -3381,10 +3379,11 @@ async def filters_command(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 
 async def lock_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not await require_admin(update, context): return
-    if len(context.args) < 2:
+    args = context.args or []
+    if len(args) < 2:
         await update.effective_message.reply_text("فرمت: /lock links|forward|flood on|off")
         return
-    target, mode = context.args[0].lower(), context.args[1].lower()
+    target, mode = args[0].lower(), args[1].lower()
     keys = {"links":"lock_links","forward":"lock_forward","flood":"anti_flood","لینک":"lock_links","فوروارد":"lock_forward","سیل":"anti_flood"}
     if target not in keys or mode not in ("on","off","روشن","خاموش"):
         await update.effective_message.reply_text("فرمت: /lock links|forward|flood on|off")
