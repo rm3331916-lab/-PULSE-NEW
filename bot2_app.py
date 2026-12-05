@@ -1681,7 +1681,7 @@ async def admin_panel_command(update: Update, context: ContextTypes.DEFAULT_TYPE
                   "ON CONFLICT(chat_id,user_id) DO UPDATE SET mode='promote',rights_json=excluded.rights_json,requested_by=excluded.requested_by,created_at=CURRENT_TIMESTAMP",
                   (update.effective_chat.id,target.id,"promote",rights_json,update.effective_user.id))
         c.commit()
-    await message.reply_text(f"تنظیم دسترسی‌های مدیر\\nکاربر: {html.escape(target.full_name)}\\n\\nدسترسی‌ها را انتخاب کن و «تأیید و بستن» را بزن.",
+    await message.reply_text(f"تنظیم دسترسی‌های مدیر\\nکاربر: {html.escape(target.full_name)}\\n\\nفقط مجوزهای موردنیاز را انتخاب کن و «تأیید و تغییرات» را بزن.",
                              reply_markup=admin_rights_keyboard(update.effective_chat.id,target.id),parse_mode="HTML")
 
 
