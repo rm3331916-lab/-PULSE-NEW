@@ -2745,6 +2745,155 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         if action == "admins":
             await q.answer("این گزینه دیگر در دسترس نیست.", show_alert=True)
             return
+        else:
+        else:
+            labels = {key: label for label, key in LIST_PAGE_1 + LIST_PAGE_2}
+            title = labels.get(action, "فهرست")
+            if action == "warnings":
+                with db() as c:
+                    rows = c.execute(
+                        "SELECT w.user_id,w.count,COALESCE(s.full_name,'') AS full_name,s.username "
+                        "FROM warnings w LEFT JOIN seen_members s ON s.chat_id=w.chat_id AND s.user_id=w.user_id "
+                        "WHERE w.chat_id=? AND w.count>0 ORDER BY w.count DESC LIMIT 50", (chat.id,)
+                    ).fetchall()
+                detail = "\n".join(
+                    f"• {html.escape(row['full_name'] or ('@'+row['username'] if row['username'] else str(row['user_id'])))} "
+                    f"— {persian_digits(row['count'])} اخطار"
+                    for row in rows
+                ) or "فهرست اخطار خالی است."
+            elif action in ("banned", "muted"):
+                kind = "ban" if action == "banned" else "mute"
+                with db() as c:
+                    rows = c.execute(
+                        "SELECT m.user_id,m.until_at,COALESCE(m.full_name,s.full_name,'') AS full_name,"
+                        "COALESCE(m.username,s.username) AS username "
+                        "FROM moderation_records m LEFT JOIN seen_members s "
+                        "ON s.chat_id=m.chat_id AND s.user_id=m.user_id "
+                        "WHERE m.chat_id=? AND m.kind=? ORDER BY m.updated_at DESC LIMIT 50",
+                        (chat.id, kind)
+                    ).fetchall()
+                detail = "\n".join(
+                    f"• {html.escape(row['full_name'] or ('@'+row['username'] if row['username'] else str(row['user_id'])))} "
+                    f"(<code>{row['user_id']}</code>)"
+                    + (f" — تا {html.escape(row['until_at'][:16].replace('T',' '))}" if row['until_at'] else "")
+                    for row in rows
+                ) or ("فهرست بن خالی است." if kind == "ban" else "فهرست سکوت خالی است.")
+            elif action == "tabchi":
+                with db() as c:
+                    rows = c.execute(
+                        "SELECT user_id,username,full_name,reason,last_seen FROM tabchi_signals "
+                        "WHERE chat_id=? ORDER BY last_seen DESC LIMIT 50", (chat.id,)
+                    ).fetchall()
+                detail = (
+                    "این فهرست حساب‌هایی را نشان می‌دهد که پیام‌هایشان با الگوهای ضداسپم ربات تطبیق داشته؛ "
+                    "این نشانه به‌تنهایی اثبات جعلی یا غیررسمی بودن حساب نیست.\n\n"
+                    + "\n".join(
+                        f"• {html.escape(row['full_name'] or ('@'+row['username'] if row['username'] else str(row['user_id'])))} "
+                        f"— {html.escape(row['reason'])}"
+                        for row in rows
+                    )
+                ) if rows else "هنوز حسابی بر اساس نشانه‌های ضداسپم ثبت نشده است."
+            elif action == "word_filters":
+                with db() as c:
+                    rows = c.execute("SELECT keyword,response FROM filters WHERE chat_id=? ORDER BY keyword LIMIT 30", (chat.id,)).fetchall()
+                detail = "\n".join(f"• {html.escape(row['keyword'])} → {html.escape(row['response'])}" for row in rows) or "فیلتر کلمه‌ای ثبت نشده است."
+            elif action == "chat_stats":
+                with db() as c:
+                    row = c.execute("SELECT messages,deleted FROM activity WHERE chat_id=?", (chat.id,)).fetchone()
+                detail = f"پیام‌های ثبت‌شده: {row['messages'] if row else 0}\nپیام‌های حذف‌شده: {row['deleted'] if row else 0}"
+            elif action == "admin_activity":
+                body, _, _ = await render_stats(chat.id, q.from_user, context, "admins")
+                detail = body.split("\n", 1)[-1]
+            elif action == "configuration":
+                conf = settings(chat.id)
+                detail = "\n".join(f"{name}: {toggle(conf.get(key, 0))}" for name, key in (("خوشامدگویی","welcome"),("ضداسپم","anti_spam"),("ضدسیل","anti_flood"),("قفل لینک","lock_links"),("قفل فوروارد","lock_forward")))
+            else:
+                detail = "برای این فهرست هنوز داده‌ای در ربات ثبت نشده یا نمایش آن از طریق API تلگرام در دسترس نیست."
+        actor = html.escape(q.from_user.full_name or "کاربر")
+        body = f'<b>{html.escape(title)}</b>\nدرخواست توسط: <a href="tg://user?id={q.from_user.id}">{actor}</a>\n\n{detail}'
+        await q.edit_message_text(body, reply_markup=panel_footer([]), parse_mode="HTML", disable_web_page_preview=True)
+        return
+    if data == "stats:home" or data.startswith("stats:view:"):
+        if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+            return
+        member = await context.bot.get_chat_member(chat.id, q.from_user.id)
+        if member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator") and not is_owner(q.from_user.id):
+            return
+        if data == "stats:home":
+            view, page = "home", 0
+        else:
+            parts = data.split(":")
+            view = parts[2] if len(parts) > 2 else "home"
+            try: page = max(0,min(int(parts[3]),1)) if len(parts)>3 else 0
+            except ValueError: page = 0
+            if view not in ("today","yesterday","weekly","all","admins","members","top"):
+                view, page = "home", 0
+        body, markup, _ = await render_stats(chat.id, q.from_user, context, view, page)
+        await q.edit_message_text(body, reply_markup=markup, parse_mode="HTML", disable_web_page_preview=True)
+        return
+    if data.startswith("panel:"):
+        section = data.split(":",1)[1]
+        if chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
+            member = await context.bot.get_chat_member(chat.id, q.from_user.id)
+            if member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator") and not is_owner(q.from_user.id):
+                return
+        fake = Update(update.update_id, callback_query=q)
+        await show_panel(fake, context, section)
+        return
+    if data.startswith("botstatus:toggle:") or data.startswith("forwardstatus:toggle:"):
+        if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+            await q.answer("این تنظیم فقط داخل گروه قابل تغییر است.", show_alert=True)
+            return
+        member = await context.bot.get_chat_member(chat.id, q.from_user.id)
+        if member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator") and not is_owner(q.from_user.id):
+            return
+        parts = data.split(":")
+        field_map = {
+            ("botstatus", "limited"): "bot_status_limited_enabled",
+            ("botstatus", "blocked"): "bot_status_blocked_enabled",
+            ("forwardstatus", "channel"): "forward_channel_enabled",
+            ("forwardstatus", "user"): "forward_user_enabled",
+            ("forwardstatus", "all"): "forward_all_enabled",
+        }
+        field = field_map.get((parts[0], parts[2])) if len(parts) == 3 else None
+        if not field:
+            await q.answer("گزینه نامعتبر است.", show_alert=True)
+            return
+        current = settings(chat.id).get(field, 0)
+        ensure_group(chat.id)
+        with db() as c:
+            c.execute(
+                f"UPDATE group_settings SET {field}=?,updated_at=CURRENT_TIMESTAMP WHERE chat_id=?",
+                (0 if int(current or 0) else 1, chat.id),
+            )
+            c.commit()
+        fake = Update(update.update_id, callback_query=q)
+        await show_panel(fake, context, "advanced_settings_last")
+        return
+    if data.startswith("toggle:"):
+        if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+            await q.answer("این تنظیم فقط داخل گروه قابل تغییر است.", show_alert=True)
+            return
+        member = await context.bot.get_chat_member(chat.id, q.from_user.id)
+        if member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator") and not is_owner(q.from_user.id):
+            return
+        parts = data.split(":")
+        key = parts[1]
+        return_to = parts[2] if len(parts) > 2 and parts[2] in ("settings", "security") else "settings"
+        s = settings(chat.id)
+        new_value = 0 if s.get(key, 0) else 1
+        if key == "ai_moderation" and new_value and not ai_moderation_configured():
+            await q.answer("برای فعال‌کردن هوش مصنوعی، OPENAI_API_KEY را در Variables سرویس Railway تنظیم کن.", show_alert=True)
+            return
+        set_setting(chat.id, key, new_value)
+        fake = Update(update.update_id, callback_query=q)
+        await show_panel(fake, context, return_to)
+        return
+    if data.startswith("do:"):
+        action = data.split(":",1)[1]
+        if action == "admins":
+            await q.answer("این گزینه دیگر در دسترس نیست.", show_alert=True)
+            return
         elif action == "permissions":
         elif action == "permissions":
             body = "PULSE باید مدیر گروه باشد و مجوز حذف پیام‌ها و محدودکردن اعضا را داشته باشد."
