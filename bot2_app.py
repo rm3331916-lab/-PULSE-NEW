@@ -1571,12 +1571,14 @@ async def security_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     if await require_admin(update, context): await show_panel(update, context, "security")
 
 ADMIN_RIGHTS_FIELDS = (
-    ("can_change_info", "تغییر اطلاعات گروه", True),
-    ("can_restrict_members", "اخراج و محدودکردن", True),
-    ("can_delete_messages", "حذف پیام‌ها", True),
-    ("can_invite_users", "دعوت عضو جدید", True),
-    ("can_pin_messages", "سنجاق پیام‌ها", True),
-    ("can_manage_video_chats", "مدیریت ویس‌چت", True),
+    # Start with no Telegram admin rights selected. The owner grants only
+    # the permissions explicitly enabled on the first screen.
+    ("can_change_info", "تغییر اطلاعات گروه", False),
+    ("can_restrict_members", "اخراج و محدودکردن", False),
+    ("can_delete_messages", "حذف پیام‌ها", False),
+    ("can_invite_users", "دعوت عضو جدید", False),
+    ("can_pin_messages", "سنجاق پیام‌ها", False),
+    ("can_manage_video_chats", "مدیریت ویس‌چت", False),
     ("can_promote_members", "افزودن مدیر", False),
     ("can_manage_topics", "مدیریت موضوع‌ها", False),
 )
@@ -1674,7 +1676,7 @@ async def admin_panel_command(update: Update, context: ContextTypes.DEFAULT_TYPE
         return
     with db() as c:
         row = c.execute("SELECT rights_json FROM bot_managed_admins WHERE chat_id=? AND user_id=?", (update.effective_chat.id, target.id)).fetchone()
-        rights_json = row["rights_json"] if row else json.dumps({k:d for k,_,d in ADMIN_RIGHTS_FIELDS})
+        rights_json = row["rights_json"] if row else json.dumps({k:False for k,_,_ in ADMIN_RIGHTS_FIELDS})
         c.execute("INSERT INTO pending_admin_changes(chat_id,user_id,mode,rights_json,requested_by) VALUES(?,?,?,?,?) "
                   "ON CONFLICT(chat_id,user_id) DO UPDATE SET mode='promote',rights_json=excluded.rights_json,requested_by=excluded.requested_by,created_at=CURRENT_TIMESTAMP",
                   (update.effective_chat.id,target.id,"promote",rights_json,update.effective_user.id))
@@ -1755,7 +1757,10 @@ async def admin_rights_callback(update: Update, context: ContextTypes.DEFAULT_TY
             if bot_member.status!=ChatMemberStatus.ADMINISTRATOR or not getattr(bot_member,"can_promote_members",False):
                 await q.answer("ربات باید مدیر و دارای مجوز افزودن مدیران باشد.",show_alert=True); return
             kwargs={k:bool(rights.get(k,d)) for k,_,d in ADMIN_RIGHTS_FIELDS}
-            await context.bot.promote_chat_member(chat.id,target_id,**kwargs)
+            promoted = await context.bot.promote_chat_member(chat.id,target_id,**kwargs)
+            if not promoted:
+                await q.answer("تلگرام تغییر دسترسی‌ها را تأیید نکرد؛ انتخاب‌ها حفظ شدند.",show_alert=True)
+                return
             with db() as c:
                 c.execute("INSERT INTO bot_managed_admins(chat_id,user_id,username,full_name,rights_json,added_by) VALUES(?,?,?,?,?,?) "
                           "ON CONFLICT(chat_id,user_id) DO UPDATE SET username=excluded.username,full_name=excluded.full_name,rights_json=excluded.rights_json,added_by=excluded.added_by,updated_at=CURRENT_TIMESTAMP",
@@ -1763,12 +1768,21 @@ async def admin_rights_callback(update: Update, context: ContextTypes.DEFAULT_TY
                 c.execute("INSERT OR IGNORE INTO bot_admin_permissions(chat_id,user_id,permissions_json,updated_by) VALUES(?,?,?,?)",
                           (chat.id,target_id,json.dumps({key:False for key,_ in BOT_PERMISSION_SECTIONS}),q.from_user.id))
                 c.execute("DELETE FROM pending_admin_changes WHERE chat_id=? AND user_id=?",(chat.id,target_id)); c.commit()
-            await q.edit_message_text(
-                f'کاربر <a href="tg://user?id={target_id}">{html.escape(target.user.full_name)}</a> در تلگرام مدیر شد.\n\n<b>مرحله دوم: دسترسی ربات</b>\nفقط قابلیت‌هایی را روشن کن که این مدیر اجازه استفاده از آن‌ها را دارد.',
-                reply_markup=bot_permission_keyboard(chat.id,target_id),parse_mode="HTML")
+            next_text = (
+                f'کاربر <a href="tg://user?id={target_id}">{html.escape(target.user.full_name)}</a> در تلگرام مدیر شد.\n\n'
+                '<b>مرحله دوم: دسترسی ربات</b>\n'
+                'فقط قابلیت‌هایی را روشن کن که این مدیر اجازه استفاده از آن‌ها را دارد.'
+            )
+            next_keyboard = bot_permission_keyboard(chat.id,target_id)
+            try:
+                await q.edit_message_text(next_text, reply_markup=next_keyboard, parse_mode="HTML")
+            except TelegramError as edit_exc:
+                LOG.warning("Could not replace admin-rights screen for %s in %s: %s", target_id, chat.id, edit_exc)
+                await q.message.reply_text(next_text, reply_markup=next_keyboard, parse_mode="HTML")
+            await q.answer("دسترسی‌های انتخاب‌شده ثبت شد.")
         except TelegramError as exc:
             LOG.warning("Promote admin failed: %s",exc)
-            await q.answer("افزودن مدیر انجام نشد؛ دسترسی ربات یا وضعیت کاربر را بررسی کن.",show_alert=True)
+            await q.answer(f"ثبت مدیر انجام نشد: {str(exc)[:180]}\nانتخاب‌های شما حفظ شده‌اند.",show_alert=True)
         return
     await q.answer("عملیات نامعتبر است.",show_alert=True)
 
