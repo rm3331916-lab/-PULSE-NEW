@@ -1769,7 +1769,7 @@ async def admin_rights_callback(update: Update, context: ContextTypes.DEFAULT_TY
                           (chat.id,target_id,json.dumps({key:False for key,_ in BOT_PERMISSION_SECTIONS}),q.from_user.id))
                 c.execute("DELETE FROM pending_admin_changes WHERE chat_id=? AND user_id=?",(chat.id,target_id)); c.commit()
             next_text = (
-                f'کاربر <a href="tg://user?id={target_id}">{html.escape(target.user.full_name)}</a> در تلگرام مدیر شد.\n\n'
+                'پنل کاربر بسته شد.\\n\\n'
                 '<b>مرحله دوم: دسترسی ربات</b>\n'
                 'فقط قابلیت‌هایی را روشن کن که این مدیر اجازه استفاده از آن‌ها را دارد.'
             )
