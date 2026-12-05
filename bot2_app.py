@@ -528,7 +528,7 @@ def message_lock_matches(msg, text: str) -> list[str]:
         matches.append("selfie")
     # One broad media category covers actual Telegram media payloads. It does
     # not include text, emoji entities, polls, dice, contacts, or locations.
-    media_fields = ("photo", "video", "animation", "document", "audio", "voice", "video_note", "sticker", "paid_media")
+    media_fields = ("photo", "video", "animation", "document", "audio", "voice", "video_note", "sticker", "paid_media", "story")
     if any(getattr(msg, field, None) is not None for field in media_fields):
         matches.append("media")
     if re.search(r"[آ-ی]", text):
