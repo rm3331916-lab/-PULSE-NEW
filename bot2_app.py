@@ -1676,7 +1676,7 @@ async def admin_panel_command(update: Update, context: ContextTypes.DEFAULT_TYPE
         return
     if current.status == ChatMemberStatus.ADMINISTRATOR:
         await message.reply_text(
-            "<b>این کاربر از قبل مدیر گروه است.</b>",
+            " <b>این کاربر از قبل مدیر گروه بود.</b>",
             parse_mode="HTML",
         )
         return
