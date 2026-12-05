@@ -1716,7 +1716,7 @@ async def demote_admin_command(update: Update, context: ContextTypes.DEFAULT_TYP
             c.execute("DELETE FROM pending_admin_changes WHERE chat_id=? AND user_id=?",(update.effective_chat.id,target.id)); c.commit()
         target_name = html.escape(target.full_name)
         result_text = (
-            f"<b>کاربر𓃦━.━━ <a href=\"tg://user?id={target.id}\">{target_name}</a> ━━.━𓃦 حذف مدیر شد.</b>"
+            f"<b>کاربر<a href=\"tg://user?id={target.id}\">{target_name}</a> حذف مدیر شد</b>"
         )
         await message.reply_text(result_text,parse_mode="HTML")
     except TelegramError as exc:
