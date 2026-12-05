@@ -2216,12 +2216,15 @@ async def group_link_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     action = (q.data or "").split(":")
     action = action[1] if len(action) > 1 else ""
     if action == "close":
+        await q.answer()
         await q.message.delete()
         return
     if action == "back":
+        await q.answer()
         await show_panel(Update(update.update_id, callback_query=q), context, "links")
         return
     if action == "rotate":
+        await q.answer()
         warning = (
             "<b>تغییر لینک اصلی گروه</b>\n\n"
             "با تأیید این عملیات، لینک دعوت اصلی قبلی باطل می‌شود و لینک تازه‌ای ساخته خواهد شد.\n"
@@ -2238,6 +2241,7 @@ async def group_link_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     if not await _require_bot_invite_right(chat.id, context.bot):
         await q.answer("ربات باید مدیر گروه و دارای دسترسی «دعوت از طریق لینک» باشد.", show_alert=True)
         return
+    await q.answer()
 
     try:
         if action == "group":
@@ -2311,7 +2315,6 @@ async def group_link_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                             [InlineKeyboardButton(fancy_button_label("عضویت در گروه"), url=link)]
                         ]),
                     )
-                    await q.answer("بنر گروه با عکس، توضیحات و لینک ارسال شد.")
                     return
                 except TelegramError as photo_error:
                     LOG.warning("Could not send group banner photo in %s: %s", chat.id, photo_error)
@@ -2324,13 +2327,14 @@ async def group_link_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
                 ]),
                 disable_web_page_preview=False,
             )
-            await q.answer("اطلاعات بنر گروه ارسال شد؛ عکس گروه در دسترس نبود.")
             return
 
-        await q.answer("گزینه نامعتبر است.", show_alert=True)
+        if q.message:
+            await q.message.reply_text("گزینه نامعتبر است.")
     except TelegramError as exc:
         LOG.warning("Group link action %s failed in chat %s: %s", action, chat.id, exc)
-        await q.answer("ساخت یا دریافت لینک انجام نشد. دسترسی دعوت ربات را بررسی کن.", show_alert=True)
+        if q.message:
+            await q.message.reply_text("ساخت یا دریافت لینک انجام نشد. دسترسی دعوت ربات را بررسی کن.")
 
 
 
