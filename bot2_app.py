@@ -1771,8 +1771,7 @@ async def admin_rights_callback(update: Update, context: ContextTypes.DEFAULT_TY
             target_name = html.escape(target.user.full_name or str(target_id))
             next_text = (
                 '<b>『 پنل دسترسی مدیران 』</b>\\n\\n'
-                f'━━━ <a href="tg://user?id={target_id}">{target_name}</a> ━━━\\n\\n'
-                'قابلیت‌هایی را که این مدیر اجازه استفاده از آن‌ها را دارد، انتخاب کن.'
+                f'━━━ <a href="tg://user?id={target_id}">{target_name}</a> ━━━'
             )
             next_keyboard = bot_permission_keyboard(chat.id,target_id)
             try:
