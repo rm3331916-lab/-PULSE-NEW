@@ -73,6 +73,7 @@ PERSIAN_COMMAND_ALIASES = {
     "اشتراک": "subscription", "اتصال": "ping", "شناسه": "id",
     "شناسه گروه": "id", "آیدی": "id", "آمار کاربر": "id",
     "قفل لینک": "link_enable", "بازکردن لینک": "link_disable", "باز کردن لینک": "link_disable", "غیرفعال کردن قفل لینک": "link_disable",
+    "قفل رسانه": "media_enable", "بازکردن رسانه": "media_disable", "باز کردن رسانه": "media_disable",
     "قفل یوزرنیم": "username_enable", "قفل_یوزرنیم": "username_enable", "قفل گیف": "gif_enable", "بازکردن گیف": "gif_disable", "باز کردن گیف": "gif_disable", "قفل استیکر": "sticker_enable", "بازکردن استیکر": "sticker_disable", "باز کردن استیکر": "sticker_disable", "قفل عکس": "photo_enable", "بازکردن عکس": "photo_disable", "باز کردن عکس": "photo_disable",
     "عضویت اجباری غیرفعال": "force_join_disable", "عضویت اجباری": "force_join_enable",
     "عضویت چت": "force_join_enable", "عضویت لینک": "force_join_enable", "عضویت فوروارد": "force_join_enable",
@@ -119,7 +120,7 @@ def db() -> sqlite3.Connection:
 LOCK_PAGES = (
     (("link", "لینک"), ("forward", "فوروارد"), ("username", "یوزرنیم"), ("hashtag", "هشتگ")),
     (("persian", "فارسی"), ("english", "انگلیسی"), ("profanity", "فحش"), ("location", "موقعیت"), ("emoji", "ایموجی")),
-    (("text", "متن"), ("wallet", "کیف"), ("contact", "مخاطب"), ("photo", "عکس"), ("gif", "گیف")),
+    (("text", "متن"), ("wallet", "کیف"), ("contact", "مخاطب"), ("photo", "عکس"), ("gif", "گیف"), ("media", "رسانه")),
     (("video", "فیلم"), ("voice", "صدا"), ("music", "موزیک"), ("game", "بازی")),
     (("sticker", "استیکر"), ("file", "فایل"), ("inline", "اینلاین"), ("selfie", "سلفی")),
 )
@@ -501,7 +502,8 @@ def message_lock_matches(msg, text: str) -> list[str]:
         matches.append("profanity")
     if getattr(msg, "contact", None) is not None:
         matches.append("contact")
-    if getattr(msg, "photo", None):        matches.append("photo")
+    if getattr(msg, "photo", None):
+        matches.append("photo")
     if getattr(msg, "video", None):
         matches.append("video")
     # Telegram represents GIF-style animations as Message.animation; some clients
@@ -524,6 +526,11 @@ def message_lock_matches(msg, text: str) -> list[str]:
         matches.append("inline")
     if getattr(msg, "video_note", None) is not None:
         matches.append("selfie")
+    # One broad media category covers actual Telegram media payloads. It does
+    # not include text, emoji entities, polls, dice, contacts, or locations.
+    media_fields = ("photo", "video", "animation", "document", "audio", "voice", "video_note", "sticker", "paid_media")
+    if any(getattr(msg, field, None) is not None for field in media_fields):
+        matches.append("media")
     if re.search(r"[آ-ی]", text):
         matches.append("persian")
     if re.search(r"[A-Za-z]", text):
@@ -799,6 +806,7 @@ def command_bot_feature(update: Update) -> str | None:
         "lock": "locks", "link_enable": "locks", "link_disable": "locks",
         "username": "locks", "username_enable": "locks", "username_disable": "locks",
         "photo_enable": "locks", "photo_disable": "locks", "gif_enable": "locks", "gif_disable": "locks",
+        "media_enable": "locks", "media_disable": "locks",
         "sticker_enable": "locks", "sticker_disable": "locks",
         "force_join_enable": "configuration", "force_join_disable": "configuration",
         "bot_status_limited": "modes", "bot_status_blocked": "modes",
@@ -1326,6 +1334,34 @@ async def username_lock_disable_command(update: Update, context: ContextTypes.DE
         return
     set_lock_action(chat.id, "username", 0)
     await update.effective_message.reply_text("قفل یوزرنیم غیرفعال شد.")
+
+async def media_lock_enable_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await require_admin(update, context):
+        return
+    chat, message = update.effective_chat, update.effective_message
+    if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP) or not message:
+        return
+    try:
+        bot_member = await context.bot.get_chat_member(chat.id, context.bot.id)
+    except TelegramError:
+        await message.reply_text("مجوز حذف پیام‌های ربات بررسی نشد؛ دسترسی ربات را بررسی کن.")
+        return
+    if bot_member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator") or not getattr(bot_member, "can_delete_messages", False):
+        await message.reply_text("برای فعال‌کردن قفل رسانه، ربات باید مجوز حذف پیام‌ها داشته باشد.")
+        return
+    set_lock_action(chat.id, "media", 1)
+    await message.reply_text("●رسانه موفقیت قفل شد")
+
+
+async def media_lock_disable_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await require_admin(update, context):
+        return
+    chat, message = update.effective_chat, update.effective_message
+    if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP) or not message:
+        return
+    set_lock_action(chat.id, "media", 0)
+    await message.reply_text("●رسانه موفقیت باز شد")
+
 
 async def photo_lock_enable_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not await require_admin(update, context):
@@ -4250,6 +4286,7 @@ async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE)
         "welcome_enable": welcome_enable_command, "welcome_disable": welcome_disable_command,
         "welcome_set": welcome_set_command, "welcome_delete": welcome_delete_command,
         "link_enable": link_lock_enable_command, "link_disable": link_lock_disable_command,
+        "media_enable": media_lock_enable_command, "media_disable": media_lock_disable_command,
         "username_enable": username_lock_enable_command, "username_disable": username_lock_disable_command, "gif_enable": gif_lock_enable_command, "gif_disable": gif_lock_disable_command, "sticker_enable": sticker_lock_enable_command, "sticker_disable": sticker_lock_disable_command, "photo_enable": photo_lock_enable_command, "photo_disable": photo_lock_disable_command,
         "unmute": unmute_command, "ban": ban_command, "unban": unban_command,
         "kick": kick_command, "list_mutes": list_mutes_command, "clear_mutes": clear_mutes_command,
@@ -4299,6 +4336,7 @@ def register_handlers(application: Application) -> None:
         ("bot_status_limited", bot_status_limited_command), ("bot_status_blocked", bot_status_blocked_command),
         ("panel", panel), ("settings", settings_command), ("anti_betrayal", anti_betrayal_command), ("username", username_lock_command),
         ("link_enable", link_lock_enable_command), ("link_disable", link_lock_disable_command),
+        ("media_enable", media_lock_enable_command), ("media_disable", media_lock_disable_command),
         ("username_enable", username_lock_enable_command), ("username_disable", username_lock_disable_command), ("photo_enable", photo_lock_enable_command), ("photo_disable", photo_lock_disable_command), ("gif_enable", gif_lock_enable_command), ("gif_disable", gif_lock_disable_command), ("security", security_command),
         ("admin_access", admin_access_command), ("special_member", special_member_command), ("special_revoke", special_revoke_command),
         ("owner", owner_command), ("support", support_command), ("warn", warn_command),
