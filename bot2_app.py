@@ -1714,7 +1714,11 @@ async def demote_admin_command(update: Update, context: ContextTypes.DEFAULT_TYP
         with db() as c:
             c.execute("DELETE FROM bot_managed_admins WHERE chat_id=? AND user_id=?",(update.effective_chat.id,target.id))
             c.execute("DELETE FROM pending_admin_changes WHERE chat_id=? AND user_id=?",(update.effective_chat.id,target.id)); c.commit()
-        await message.reply_text(f"دسترسی مدیریت {html.escape(target.full_name)} حذف شد.",parse_mode="HTML")
+        target_name = html.escape(target.full_name)
+        result_text = (
+            f"<b>کاربر𓃦━.━━ <a href=\"tg://user?id={target.id}\">{target_name}</a> ━━.━𓃦 حذف مدیر شد.</b>"
+        )
+        await message.reply_text(result_text,parse_mode="HTML")
     except TelegramError as exc:
         LOG.warning("Demote admin failed: %s",exc)
         await message.reply_text("حذف مدیر انجام نشد؛ دسترسی ربات را بررسی کن.")
