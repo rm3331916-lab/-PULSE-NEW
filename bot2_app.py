@@ -1587,10 +1587,23 @@ def bot_permission_keyboard(chat_id: int, target_id: int) -> InlineKeyboardMarku
     rows.append([InlineKeyboardButton("تأیید و بستن", callback_data=f"adminbotperm:close:{target_id}")])
     return InlineKeyboardMarkup(rows)
 
-def admin_access_keyboard() -> InlineKeyboardMarkup:
-    rows = [[InlineKeyboardButton(f"لغو {label} برای همه مدیران", callback_data=f"adminaccess:revoke:{key}")]
-            for key, label in BOT_PERMISSION_SECTIONS if key not in ("advanced_settings","security","members","stats","lists")]
-    rows.append([InlineKeyboardButton("لغو همه دسترسی‌های ربات برای همه مدیران", callback_data="adminaccess:revokeall")])
+ADMIN_ACCESS_KEYS = (
+    "locks", "mute", "warn", "ban", "panel_access", "group_locks",
+    "unban", "pin", "modes", "tag", "cleanup", "report_dm",
+    "filters", "configuration", "welcome",
+)
+
+def admin_access_keyboard(chat_id: int, admin_ids: list[int]) -> InlineKeyboardMarkup:
+    rows = []
+    labels = dict(BOT_PERMISSION_SECTIONS)
+    for key in ADMIN_ACCESS_KEYS:
+        enabled = any(bot_permissions_for(chat_id, uid).get(key, False) for uid in admin_ids)
+        label = labels.get(key, key)
+        rows.append([InlineKeyboardButton(
+            fancy_button_label(f"لغو {label} {toggle(int(enabled))}"),
+            callback_data=f"adminaccess:revoke:{key}",
+        )])
+    rows.append([InlineKeyboardButton(fancy_button_label("بستن"), callback_data="adminaccess:close")])
     return InlineKeyboardMarkup(rows)
 
 def special_duration_keyboard(target_id: int) -> InlineKeyboardMarkup:
@@ -1760,12 +1773,13 @@ async def admin_access_command(update: Update, context: ContextTypes.DEFAULT_TYP
     chat=update.effective_chat
     try:
         admins=await context.bot.get_chat_administrators(chat.id)
-        names=[f"• {html.escape(m.user.full_name)}" for m in admins if m.status==ChatMemberStatus.ADMINISTRATOR]
+        admin_ids=[m.user.id for m in admins if m.status==ChatMemberStatus.ADMINISTRATOR]
     except TelegramError:
-        names=[]
-    body=panel_header("دسترسی مدیران",update,"از این بخش می‌توانی یک دسترسی را برای تمام مدیران گروه لغو کنی.")
-    if names: body += "\n\n<b>مدیران فعلی:</b>\n" + "\n".join(names[:30])
-    await update.effective_message.reply_text(body,reply_markup=admin_access_keyboard(),parse_mode="HTML")
+        admin_ids=[]
+    body=panel_header("دسترسی مدیران",update,"دسترسی موردنظر را برای مدیران گروه لغو کن.")
+    await update.effective_message.reply_text(
+        body,reply_markup=admin_access_keyboard(chat.id,admin_ids),parse_mode="HTML"
+    )
 
 
 async def special_member_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1840,9 +1854,12 @@ async def admin_access_callback(update: Update, context: ContextTypes.DEFAULT_TY
     if actor.status!="creator":
         await q.answer("فقط صاحب گروه اجازه دارد.",show_alert=True); return
     parts=q.data.split(":")
-    valid={key for key,_ in BOT_PERMISSION_SECTIONS}
-    if parts[1]=="revokeall": features=valid
-    elif parts[1]=="revoke" and len(parts)==3 and parts[2] in valid: features={parts[2]}
+    if len(parts)==2 and parts[1]=="close":
+        await q.edit_message_text("پنل دسترسی مدیران بسته شد.")
+        await q.answer("بسته شد.")
+        return
+    if len(parts)==3 and parts[1]=="revoke" and parts[2] in ADMIN_ACCESS_KEYS:
+        features={parts[2]}
     else:
         await q.answer("گزینه نامعتبر است.",show_alert=True); return
     try: admins=await context.bot.get_chat_administrators(chat.id)
@@ -1861,9 +1878,11 @@ async def admin_access_callback(update: Update, context: ContextTypes.DEFAULT_TY
                       updates)
         c.commit()
     changed=len(updates)
-    label="همه دسترسی‌ها" if parts[1]=="revokeall" else dict(BOT_PERMISSION_SECTIONS).get(next(iter(features)),next(iter(features)))
-    await q.edit_message_text(f"دسترسی «{label}» برای {persian_digits(changed)} مدیر لغو شد.")
-    await q.answer("انجام شد.")
+    label=dict(BOT_PERMISSION_SECTIONS).get(next(iter(features)),next(iter(features)))
+    await q.edit_message_reply_markup(reply_markup=admin_access_keyboard(
+        chat.id,[admin.user.id for admin in admins if admin.status==ChatMemberStatus.ADMINISTRATOR]
+    ))
+    await q.answer(f"دسترسی «{label}» برای {persian_digits(changed)} مدیر لغو شد.",show_alert=True)
 
 
 async def special_member_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
