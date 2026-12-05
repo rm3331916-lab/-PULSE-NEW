@@ -1715,9 +1715,15 @@ async def demote_admin_command(update: Update, context: ContextTypes.DEFAULT_TYP
             c.execute("DELETE FROM bot_managed_admins WHERE chat_id=? AND user_id=?",(update.effective_chat.id,target.id))
             c.execute("DELETE FROM pending_admin_changes WHERE chat_id=? AND user_id=?",(update.effective_chat.id,target.id)); c.commit()
         target_name = html.escape(target.full_name)
-        result_text = (
-            f"<b>کاربر<a href=\"tg://user?id={target.id}\">{target_name}</a> حذف مدیر شد</b>"
-        )
+        invoked_text = (message.text or "").strip()
+        if invoked_text.startswith("حذف ادمین"):
+            result_text = (
+                f"<b>کاربر<a href=\"tg://user?id={target.id}\">{target_name}</a>حذف ادمین شد</b>"
+            )
+        else:
+            result_text = (
+                f"<b>کاربر<a href=\"tg://user?id={target.id}\">{target_name}</a> حذف مدیر شد</b>"
+            )
         await message.reply_text(result_text,parse_mode="HTML")
     except TelegramError as exc:
         LOG.warning("Demote admin failed: %s",exc)
@@ -1870,7 +1876,7 @@ async def admin_bot_permission_callback(update: Update, context: ContextTypes.DE
         await q.edit_message_reply_markup(reply_markup=bot_permission_keyboard(chat.id,target_id))
         await q.answer("دسترسی تغییر کرد."); return
     if parts[1]=="close":
-        await q.edit_message_text("دسترسی‌های ربات برای این مدیر ذخیره شد."); return
+        await q.edit_message_text("<b>پنل مدیران با موفقیت بسته شد</b>", parse_mode="HTML"); return
     await q.answer("عملیات نامعتبر است.",show_alert=True)
 
 
