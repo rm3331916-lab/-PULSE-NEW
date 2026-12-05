@@ -2746,7 +2746,6 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             await q.answer("این گزینه دیگر در دسترس نیست.", show_alert=True)
             return
         else:
-        else:
             labels = {key: label for label, key in LIST_PAGE_1 + LIST_PAGE_2}
             title = labels.get(action, "فهرست")
             if action == "warnings":
@@ -2894,7 +2893,6 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         if action == "admins":
             await q.answer("این گزینه دیگر در دسترس نیست.", show_alert=True)
             return
-        elif action == "permissions":
         elif action == "permissions":
             body = "PULSE باید مدیر گروه باشد و مجوز حذف پیام‌ها و محدودکردن اعضا را داشته باشد."
         elif action == "filters":
