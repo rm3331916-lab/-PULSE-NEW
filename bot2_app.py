@@ -1600,6 +1600,9 @@ def admin_access_keyboard(chat_id: int, admin_ids: list[int]) -> InlineKeyboardM
         # A filled star means every current group admin has this permission.
         enabled = bool(admin_ids) and all(bot_permissions_for(chat_id, uid).get(key, False) for uid in admin_ids)
         label = labels.get(key, key)
+        # Permission section labels already include "دسترسی"; show it only once.
+        if label.startswith("دسترسی "):
+            label = label[len("دسترسی "):]
         if key == "tag":
             label = "تگ"
         rows.append([InlineKeyboardButton(
