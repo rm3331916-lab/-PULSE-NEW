@@ -54,7 +54,7 @@ WEEKDAY_FA = ["دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشن
 
 # Plain Persian text aliases are supported in groups alongside the existing /commands.
 PERSIAN_COMMAND_ALIASES = {
-    "شروع": "start", "راهنما": "help", "پنل": "panel", "نصب": "install", "لقب ربات": "nickname",
+    "شروع": "start", "راهنما": "help", "پنل": "panel", "پنل لینک": "link_panel", "نصب": "install", "لقب ربات": "nickname",
     "تنظیمات": "settings", "امنیت": "security", "مدیران": "admins", "ضد خیانت": "anti_betrayal",
     "ادمین": "admin_panel", "تنظیم ادمین": "admin_panel", "افزودن مدیر": "admin_panel",
     "دسترسی مدیران": "admin_access", "دسترسی": "admin_access", "ویژه": "special_member", "تنظیم ویژه": "special_member", "لغو ویژه": "special_revoke",
@@ -759,6 +759,7 @@ BOT_PERMISSION_SECTIONS = (
     ("unban", "دسترسی رهایی"), ("pin", "دسترسی سنجاق"), ("modes", "دسترسی حالت‌ها"),
     ("tag", "دسترسی تگ"), ("cleanup", "دسترسی پاکسازی"), ("report_dm", "دسترسی گزارش پیوی"),
     ("filters", "دسترسی فیلتر"), ("configuration", "دسترسی پیکربندی"), ("welcome", "دسترسی خوش‌آمد"),
+    ("links", "دسترسی لینک"),
     ("advanced_settings", "تنظیمات پیشرفته"), ("security", "امنیت و ضداسپم"),
     ("members", "اعضا و فیلترها"), ("stats", "گزارش و آمار"), ("lists", "لیست‌ها"),
 )
@@ -777,6 +778,7 @@ def bot_permissions_for(chat_id: int, user_id: int) -> dict:
 
 def panel_section_feature(section: str) -> str | None:
     if section == "home": return "panel_access"
+    if section == "links": return "links"
     if section == "settings": return "configuration"
     if section == "locks" or re.fullmatch(r"locks_[2-5]", section): return "locks"
     if section == "group_locks": return "group_locks"
@@ -812,7 +814,7 @@ def command_bot_feature(update: Update) -> str | None:
         "warning_config": "configuration",
         "welcome": "welcome", "welcome_enable": "welcome", "welcome_disable": "welcome",
         "welcome_set": "welcome", "welcome_delete": "welcome",
-        "report": "report_dm", "subscription": "configuration",
+        "report": "report_dm", "subscription": "configuration", "link_panel": "links", "links": "links",
         "admin_panel": "admin_management", "admin_access": "admin_management", "admins": "admin_management", "panel": "panel_access", "settings": "configuration",
         "special_member": "admin_management", "special_revoke": "admin_management",
     }
@@ -907,6 +909,7 @@ def panel_footer(rows: list[list[InlineKeyboardButton]], back: str | None = "pan
     return InlineKeyboardMarkup(rows)
 MAIN_PANEL_ITEMS = [
     ("لیست ها", "panel:lists_1"),
+    ("پنل لینک", "panel:links"),
     ("تنظیمات", "panel:settings"),
     ("راهنما", "panel:help"),
     ("پشتیبانی", "panel:support"),
@@ -1592,7 +1595,7 @@ def bot_permission_keyboard(chat_id: int, target_id: int) -> InlineKeyboardMarku
 ADMIN_ACCESS_KEYS = (
     "locks", "mute", "warn", "ban", "panel_access", "group_locks",
     "unban", "pin", "modes", "tag", "cleanup", "report_dm",
-    "filters", "configuration", "welcome",
+    "filters", "configuration", "welcome", "links",
 )
 
 def admin_access_keyboard(chat_id: int, admin_ids: list[int]) -> InlineKeyboardMarkup:
@@ -2138,6 +2141,199 @@ async def render_stats(chat_id: int, actor, context: ContextTypes.DEFAULT_TYPE,
     return body, stats_keyboard(view,page), title
 
 
+
+
+def group_links_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton(fancy_button_label("لینک گروه"), callback_data="grouplink:group")],
+        [InlineKeyboardButton(fancy_button_label("لینک یک‌بار مصرف"), callback_data="grouplink:once")],
+        [InlineKeyboardButton(fancy_button_label("لینک بنر"), callback_data="grouplink:banner")],
+        [InlineKeyboardButton(fancy_button_label("لینک تأیید عضویت"), callback_data="grouplink:approval")],
+        [InlineKeyboardButton(fancy_button_label("تغییر لینک اصلی"), callback_data="grouplink:rotate")],
+        [InlineKeyboardButton(fancy_button_label("بستن پنل"), callback_data="grouplink:close")],
+    ])
+
+
+def _group_link_result_keyboard(link: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton(fancy_button_label("باز کردن لینک"), url=link)],
+        [InlineKeyboardButton(fancy_button_label("بازگشت به پنل لینک"), callback_data="grouplink:back")],
+    ])
+
+
+async def _require_bot_invite_right(chat_id: int, bot) -> bool:
+    try:
+        member = await bot.get_chat_member(chat_id, bot.id)
+    except TelegramError:
+        return False
+    return (
+        member.status in (ChatMemberStatus.ADMINISTRATOR, "creator")
+        and bool(getattr(member, "can_invite_users", False))
+    )
+
+
+async def _get_group_invite_url(chat, bot) -> str:
+    group = await bot.get_chat(chat.id)
+    invite = getattr(group, "invite_link", None)
+    if invite:
+        return invite
+    username = getattr(group, "username", None)
+    if username:
+        return "https://t.me/" + username
+    return await bot.export_chat_invite_link(chat.id)
+
+
+async def link_panel_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await require_admin(update, context):
+        return
+    await show_panel(update, context, "links")
+
+
+async def group_link_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    q = update.callback_query
+    chat = q.message.chat if q.message else None
+    if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+        await q.answer("این بخش فقط داخل گروه قابل استفاده است.", show_alert=True)
+        return
+    if not await is_group_installed(chat.id):
+        await q.answer("ابتدا نصب ربات و اشتراک گروه را فعال کن.", show_alert=True)
+        return
+    try:
+        actor = await context.bot.get_chat_member(chat.id, q.from_user.id)
+    except TelegramError:
+        await q.answer("بررسی دسترسی شما ممکن نشد.", show_alert=True)
+        return
+    if actor.status not in (ChatMemberStatus.ADMINISTRATOR, "creator") and not is_owner(q.from_user.id):
+        await q.answer("فقط مدیران گروه می‌توانند از پنل لینک استفاده کنند.", show_alert=True)
+        return
+    if not await is_channel_member(q.from_user.id, context.bot):
+        await q.answer("ابتدا باید عضو کانال رسمی PULSE شوی.", show_alert=True)
+        return
+    if not await bot_feature_allowed(chat.id, q.from_user.id, "links", context.bot):
+        await q.answer("دسترسی لینک برای شما فعال نشده است.", show_alert=True)
+        return
+
+    action = (q.data or "").split(":")
+    action = action[1] if len(action) > 1 else ""
+    if action == "close":
+        await q.message.delete()
+        return
+    if action == "back":
+        await show_panel(Update(update.update_id, callback_query=q), context, "links")
+        return
+    if action == "rotate":
+        warning = (
+            "<b>تغییر لینک اصلی گروه</b>\n\n"
+            "با تأیید این عملیات، لینک دعوت اصلی قبلی باطل می‌شود و لینک تازه‌ای ساخته خواهد شد.\n"
+            "لینک‌های دعوت جداگانه‌ای که خارج از این لینک اصلی ساخته شده‌اند، لزوماً باطل نمی‌شوند.\n\n"
+            "آیا ادامه می‌دهی؟"
+        )
+        keyboard = InlineKeyboardMarkup([
+            [InlineKeyboardButton(fancy_button_label("بله، تغییر لینک"), callback_data="grouplink:rotate_confirm")],
+            [InlineKeyboardButton(fancy_button_label("انصراف"), callback_data="grouplink:back")],
+        ])
+        await q.edit_message_text(warning, reply_markup=keyboard, parse_mode="HTML")
+        return
+
+    if not await _require_bot_invite_right(chat.id, context.bot):
+        await q.answer("ربات باید مدیر گروه و دارای دسترسی «دعوت از طریق لینک» باشد.", show_alert=True)
+        return
+
+    try:
+        if action == "group":
+            link = await _get_group_invite_url(chat, context.bot)
+            await q.edit_message_text(
+                "<b>لینک گروه</b>\n\n<code>" + html.escape(link) + "</code>",
+                reply_markup=_group_link_result_keyboard(link),
+                parse_mode="HTML",
+                disable_web_page_preview=True,
+            )
+            return
+
+        if action == "once":
+            invite = await context.bot.create_chat_invite_link(
+                chat.id, member_limit=1, name="PULSE one-time invite"
+            )
+            link = invite.invite_link
+            await q.edit_message_text(
+                "<b>لینک یک‌بار مصرف ساخته شد.</b>\n"
+                "این لینک فقط برای ورود یک نفر معتبر است.\n\n<code>" + html.escape(link) + "</code>",
+                reply_markup=_group_link_result_keyboard(link),
+                parse_mode="HTML",
+                disable_web_page_preview=True,
+            )
+            return
+
+        if action == "approval":
+            invite = await context.bot.create_chat_invite_link(
+                chat.id, creates_join_request=True, name="PULSE join request"
+            )
+            link = invite.invite_link
+            await q.edit_message_text(
+                "<b>لینک تأیید عضویت ساخته شد.</b>\n"
+                "درخواست ورود افراد با این لینک باید توسط مدیران تأیید شود.\n\n<code>"
+                + html.escape(link) + "</code>",
+                reply_markup=_group_link_result_keyboard(link),
+                parse_mode="HTML",
+                disable_web_page_preview=True,
+            )
+            return
+
+        if action == "rotate_confirm":
+            link = await context.bot.export_chat_invite_link(chat.id)
+            await q.edit_message_text(
+                "<b>لینک اصلی گروه تغییر کرد.</b>\n"
+                "لینک اصلی قبلی باطل شد. لینک جدید:\n\n<code>" + html.escape(link) + "</code>",
+                reply_markup=_group_link_result_keyboard(link),
+                parse_mode="HTML",
+                disable_web_page_preview=True,
+            )
+            return
+
+        if action == "banner":
+            group = await context.bot.get_chat(chat.id)
+            link = await _get_group_invite_url(chat, context.bot)
+            title = html.escape(group.title or chat.title or "گروه")
+            description = html.escape((getattr(group, "description", None) or "توضیحاتی برای این گروه ثبت نشده است.").strip())
+            caption = (
+                "<b>" + title + "</b>\n\n" + description[:650]
+                + "\n\n🔗 <b>لینک عضویت:</b>\n" + html.escape(link)
+            )
+            photo = getattr(group, "photo", None)
+            if photo and getattr(photo, "big_file_id", None):
+                try:
+                    await context.bot.send_photo(
+                        chat_id=chat.id,
+                        photo=photo.big_file_id,
+                        caption=caption[:1024],
+                        parse_mode="HTML",
+                        reply_markup=InlineKeyboardMarkup([
+                            [InlineKeyboardButton(fancy_button_label("عضویت در گروه"), url=link)]
+                        ]),
+                    )
+                    await q.answer("بنر گروه با عکس، توضیحات و لینک ارسال شد.")
+                    return
+                except TelegramError as photo_error:
+                    LOG.warning("Could not send group banner photo in %s: %s", chat.id, photo_error)
+            await context.bot.send_message(
+                chat_id=chat.id,
+                text=caption,
+                parse_mode="HTML",
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton(fancy_button_label("عضویت در گروه"), url=link)]
+                ]),
+                disable_web_page_preview=False,
+            )
+            await q.answer("اطلاعات بنر گروه ارسال شد؛ عکس گروه در دسترس نبود.")
+            return
+
+        await q.answer("گزینه نامعتبر است.", show_alert=True)
+    except TelegramError as exc:
+        LOG.warning("Group link action %s failed in chat %s: %s", action, chat.id, exc)
+        await q.answer("ساخت یا دریافت لینک انجام نشد. دسترسی دعوت ربات را بررسی کن.", show_alert=True)
+
+
+
 async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section: str) -> None:
     chat = update.effective_chat
     if not chat:
@@ -2174,6 +2370,9 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
         }
         text = panel_header(titles[section], update, hints[section])
         markup = advanced_settings_page2_keyboard(s) if section == "advanced_settings_last" else settings_submenu_keyboard(section)
+    elif section == "links":
+        text = panel_header("پنل لینک گروه", update, "ساخت و مدیریت لینک‌های دعوت گروه.")
+        markup = group_links_keyboard()
     elif section == "force_join_settings":
         text = panel_header("تنظیم محتوا پیشرفته", update, "وضعیت هر نوع عضویت اجباری را جداگانه روشن یا خاموش کن.")
         markup = force_join_keyboard(gid)
@@ -2245,6 +2444,9 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     if not q:
         return
     data = q.data or ""
+    if data.startswith("grouplink:"):
+        await group_link_callback(update, context)
+        return
     if not data.startswith(("install:plan:", "tag:")):
         await q.answer()
     if data.startswith("tag:"):
@@ -4008,7 +4210,7 @@ async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE)
     command_name, args = resolved
     context._args = args
     callbacks = {
-        "start": start, "help": help_command, "ping": ping, "id": show_id, "install": install_command, "nickname": nickname_command,
+        "start": start, "help": help_command, "ping": ping, "id": show_id, "install": install_command, "nickname": nickname_command, "link_panel": link_panel_command,
         "force_join_enable": force_join_enable_command, "force_join_disable": force_join_disable_command,
         "bot_status_limited": bot_status_limited_command, "bot_status_blocked": bot_status_blocked_command,
         "forward_status_channel": forward_status_channel_command, "forward_status_user": forward_status_user_command, "forward_status_all": forward_status_all_command,
@@ -4064,7 +4266,7 @@ def register_handlers(application: Application) -> None:
     )
     application.add_handler(ChatMemberHandler(anti_betrayal_member_update, ChatMemberHandler.CHAT_MEMBER), group=-1)
     handlers = [
-        ("start", start), ("help", help_command), ("ping", ping), ("id", show_id), ("install", install_command), ("nickname", nickname_command),
+        ("start", start), ("help", help_command), ("ping", ping), ("id", show_id), ("install", install_command), ("nickname", nickname_command), ("links", link_panel_command),
         ("force_join_enable", force_join_enable_command), ("force_join_disable", force_join_disable_command),
         ("bot_status_limited", bot_status_limited_command), ("bot_status_blocked", bot_status_blocked_command),
         ("panel", panel), ("settings", settings_command), ("anti_betrayal", anti_betrayal_command), ("username", username_lock_command),
