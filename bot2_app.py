@@ -1597,11 +1597,14 @@ def admin_access_keyboard(chat_id: int, admin_ids: list[int]) -> InlineKeyboardM
     rows = []
     labels = dict(BOT_PERMISSION_SECTIONS)
     for key in ADMIN_ACCESS_KEYS:
-        enabled = any(bot_permissions_for(chat_id, uid).get(key, False) for uid in admin_ids)
+        # A filled star means every current group admin has this permission.
+        enabled = bool(admin_ids) and all(bot_permissions_for(chat_id, uid).get(key, False) for uid in admin_ids)
         label = labels.get(key, key)
+        if key == "tag":
+            label = "تگ"
         rows.append([InlineKeyboardButton(
-            fancy_button_label(f"لغو {label} {toggle(int(enabled))}"),
-            callback_data=f"adminaccess:revoke:{key}",
+            fancy_button_label(f"دسترسی {label} {toggle(int(enabled))}"),
+            callback_data=f"adminaccess:toggle:{key}",
         )])
     rows.append([InlineKeyboardButton(fancy_button_label("بستن"), callback_data="adminaccess:close")])
     return InlineKeyboardMarkup(rows)
@@ -1776,7 +1779,7 @@ async def admin_access_command(update: Update, context: ContextTypes.DEFAULT_TYP
         admin_ids=[m.user.id for m in admins if m.status==ChatMemberStatus.ADMINISTRATOR]
     except TelegramError:
         admin_ids=[]
-    body=panel_header("دسترسی مدیران",update,"دسترسی موردنظر را برای مدیران گروه لغو کن.")
+    body=panel_header("دسترسی مدیران",update,"با ستاره، دسترسی مدیران را روشن یا خاموش کن.")
     await update.effective_message.reply_text(
         body,reply_markup=admin_access_keyboard(chat.id,admin_ids),parse_mode="HTML"
     )
@@ -1858,31 +1861,34 @@ async def admin_access_callback(update: Update, context: ContextTypes.DEFAULT_TY
         await q.edit_message_text("پنل دسترسی مدیران بسته شد.")
         await q.answer("بسته شد.")
         return
-    if len(parts)==3 and parts[1]=="revoke" and parts[2] in ADMIN_ACCESS_KEYS:
-        features={parts[2]}
+    if len(parts)==3 and parts[1]=="toggle" and parts[2] in ADMIN_ACCESS_KEYS:
+        feature=parts[2]
     else:
         await q.answer("گزینه نامعتبر است.",show_alert=True); return
     try: admins=await context.bot.get_chat_administrators(chat.id)
     except TelegramError:
         await q.answer("فهرست مدیران دریافت نشد.",show_alert=True); return
-    changed=0
+    admin_ids=[admin.user.id for admin in admins if admin.status==ChatMemberStatus.ADMINISTRATOR]
+    if not admin_ids:
+        await q.answer("مدیر فعالی برای تغییر دسترسی پیدا نشد.",show_alert=True); return
+    # If all admins currently have it, turn it off for everyone; otherwise grant it to everyone.
+    grant = not all(bot_permissions_for(chat.id,uid).get(feature,False) for uid in admin_ids)
     updates=[]
-    for admin in admins:
-        if admin.status!=ChatMemberStatus.ADMINISTRATOR: continue
-        permissions=bot_permissions_for(chat.id,admin.user.id)
-        for key in features: permissions[key]=False
-        updates.append((chat.id,admin.user.id,json.dumps(permissions),q.from_user.id))
+    for uid in admin_ids:
+        permissions=bot_permissions_for(chat.id,uid)
+        permissions[feature]=grant
+        updates.append((chat.id,uid,json.dumps(permissions),q.from_user.id))
     with db() as c:
         c.executemany("INSERT INTO bot_admin_permissions(chat_id,user_id,permissions_json,updated_by) VALUES(?,?,?,?) "
                       "ON CONFLICT(chat_id,user_id) DO UPDATE SET permissions_json=excluded.permissions_json,updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP",
                       updates)
         c.commit()
-    changed=len(updates)
-    label=dict(BOT_PERMISSION_SECTIONS).get(next(iter(features)),next(iter(features)))
-    await q.edit_message_reply_markup(reply_markup=admin_access_keyboard(
-        chat.id,[admin.user.id for admin in admins if admin.status==ChatMemberStatus.ADMINISTRATOR]
-    ))
-    await q.answer(f"دسترسی «{label}» برای {persian_digits(changed)} مدیر لغو شد.",show_alert=True)
+    label="تگ" if feature=="tag" else dict(BOT_PERMISSION_SECTIONS).get(feature,feature)
+    await q.edit_message_reply_markup(reply_markup=admin_access_keyboard(chat.id,admin_ids))
+    await q.answer(
+        f"دسترسی «{label}» برای همه مدیران {'فعال شد' if grant else 'غیرفعال شد'}.",
+        show_alert=True,
+    )
 
 
 async def special_member_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
