@@ -1768,10 +1768,11 @@ async def admin_rights_callback(update: Update, context: ContextTypes.DEFAULT_TY
                 c.execute("INSERT OR IGNORE INTO bot_admin_permissions(chat_id,user_id,permissions_json,updated_by) VALUES(?,?,?,?)",
                           (chat.id,target_id,json.dumps({key:False for key,_ in BOT_PERMISSION_SECTIONS}),q.from_user.id))
                 c.execute("DELETE FROM pending_admin_changes WHERE chat_id=? AND user_id=?",(chat.id,target_id)); c.commit()
+            target_name = html.escape(target.user.full_name or str(target_id))
             next_text = (
-                'پنل کاربر بسته شد.\\n\\n'
-                '<b>مرحله دوم: دسترسی ربات</b>\n'
-                'فقط قابلیت‌هایی را روشن کن که این مدیر اجازه استفاده از آن‌ها را دارد.'
+                '<b>『 پنل دسترسی مدیران 』</b>\\n\\n'
+                f'━━━ <a href="tg://user?id={target_id}">{target_name}</a> ━━━\\n\\n'
+                'قابلیت‌هایی را که این مدیر اجازه استفاده از آن‌ها را دارد، انتخاب کن.'
             )
             next_keyboard = bot_permission_keyboard(chat.id,target_id)
             try:
