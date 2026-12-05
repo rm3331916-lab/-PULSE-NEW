@@ -54,7 +54,7 @@ WEEKDAY_FA = ["دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشن
 
 # Plain Persian text aliases are supported in groups alongside the existing /commands.
 PERSIAN_COMMAND_ALIASES = {
-    "شروع": "start", "راهنما": "help", "پنل": "panel", "پنل لینک": "link_panel", "نصب": "install", "لقب ربات": "nickname",
+    "شروع": "start", "راهنما": "help", "پنل": "panel", "پنل لینک": "link_panel", "لینک": "link_panel", "نصب": "install", "لقب ربات": "nickname",
     "تنظیمات": "settings", "امنیت": "security", "مدیران": "admins", "ضد خیانت": "anti_betrayal",
     "ادمین": "admin_panel", "تنظیم ادمین": "admin_panel", "افزودن مدیر": "admin_panel",
     "دسترسی مدیران": "admin_access", "دسترسی": "admin_access", "ویژه": "special_member", "تنظیم ویژه": "special_member", "لغو ویژه": "special_revoke",
@@ -1019,6 +1019,37 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             return
         ensure_group(chat.id, chat.title or "")
         await update.effective_message.reply_text("PULSE فعال است. برای بازکردن پنل، «پنل» را بفرست.")
+        return
+    if context.args and context.args[0].startswith("group_link_"):
+        try:
+            group_id = int(context.args[0].removeprefix("group_link_"))
+            group = await context.bot.get_chat(group_id)
+            if not await is_group_installed(group_id):
+                await update.effective_message.reply_text("نصب ربات در این گروه فعال نیست.")
+                return
+            member = await context.bot.get_chat_member(group_id, user.id)
+            if member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator") and not is_owner(user.id):
+                await update.effective_message.reply_text("فقط مدیران همان گروه می‌توانند لینک آن را در پیوی دریافت کنند.")
+                return
+            if not await is_channel_member(user.id, context.bot):
+                await update.effective_message.reply_text("ابتدا باید عضو کانال رسمی PULSE شوی.")
+                return
+            if not await bot_feature_allowed(group_id, user.id, "links", context.bot):
+                await update.effective_message.reply_text("دسترسی لینک برای شما فعال نشده است.")
+                return
+            if not await _require_bot_invite_right(group_id, context.bot):
+                await update.effective_message.reply_text("ربات باید در گروه مدیر و دارای دسترسی دعوت از طریق لینک باشد.")
+                return
+            invite_link = await _get_group_invite_url(group, context.bot)
+            await update.effective_message.reply_text(
+                "<b>لینک دعوت گروه</b>\n\n<code>" + html.escape(invite_link) + "</code>",
+                parse_mode="HTML",
+                disable_web_page_preview=True,
+                reply_markup=_group_link_result_keyboard(invite_link),
+            )
+        except (ValueError, TelegramError) as exc:
+            LOG.warning("Private group-link delivery failed for user %s: %s", user.id if user else None, exc)
+            await update.effective_message.reply_text("دریافت لینک گروه در پیوی انجام نشد؛ دسترسی ربات و وضعیت گروه را بررسی کن.")
         return
     await update.effective_message.reply_text(panel_header("مرکز مدیریت PULSE", update, "بخش موردنظر را انتخاب کن."), reply_markup=main_keyboard(bool(user and is_owner(user.id))), parse_mode="HTML")
 
@@ -2149,8 +2180,12 @@ def group_links_keyboard() -> InlineKeyboardMarkup:
         [InlineKeyboardButton(fancy_button_label("لینک یک‌بار مصرف"), callback_data="grouplink:once")],
         [InlineKeyboardButton(fancy_button_label("لینک بنر"), callback_data="grouplink:banner")],
         [InlineKeyboardButton(fancy_button_label("لینک تأیید عضویت"), callback_data="grouplink:approval")],
+        [InlineKeyboardButton(fancy_button_label("لینک پیوی"), callback_data="grouplink:private")],
         [InlineKeyboardButton(fancy_button_label("تغییر لینک اصلی"), callback_data="grouplink:rotate")],
-        [InlineKeyboardButton(fancy_button_label("بستن پنل"), callback_data="grouplink:close")],
+        [
+            InlineKeyboardButton(fancy_button_label("بازگشت به پنل اصلی"), callback_data="grouplink:home"),
+            InlineKeyboardButton(fancy_button_label("بستن پنل"), callback_data="grouplink:close"),
+        ],
     ])
 
 
@@ -2217,7 +2252,32 @@ async def group_link_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     action = action[1] if len(action) > 1 else ""
     if action == "close":
         await q.answer()
-        await q.message.delete()
+        await q.edit_message_text("<b>پنل لینک با موفقیت بسته شد</b>", parse_mode="HTML")
+        return
+    if action == "home":
+        await q.answer()
+        await show_panel(Update(update.update_id, callback_query=q), context, "home")
+        return
+    if action == "private":
+        await q.answer()
+        try:
+            bot_info = await context.bot.get_me()
+            if not bot_info.username:
+                raise ValueError("نام کاربری ربات در دسترس نیست.")
+            private_url = f"https://t.me/{bot_info.username}?start=group_link_{chat.id}"
+            await q.edit_message_text(
+                "<b>ارسال لینک گروه در پیوی ربات</b>\n\n"
+                "دکمه زیر را بزن و در گفت‌وگوی خصوصی ربات «شروع» را انتخاب کن؛ "
+                "ربات لینک دعوت همین گروه را برایت ارسال می‌کند.",
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton(fancy_button_label("رفتن به پیوی ربات"), url=private_url)],
+                    [InlineKeyboardButton(fancy_button_label("بازگشت به پنل لینک"), callback_data="grouplink:back")],
+                ]),
+                parse_mode="HTML",
+            )
+        except (TelegramError, ValueError) as exc:
+            LOG.warning("Could not create private group-link deep link for chat %s: %s", chat.id, exc)
+            await q.message.reply_text("ساخت لینک پیوی ربات ممکن نشد.")
         return
     if action == "back":
         await q.answer()
@@ -2375,7 +2435,11 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
         text = panel_header(titles[section], update, hints[section])
         markup = advanced_settings_page2_keyboard(s) if section == "advanced_settings_last" else settings_submenu_keyboard(section)
     elif section == "links":
-        text = panel_header("پنل لینک گروه", update, "ساخت و مدیریت لینک‌های دعوت گروه.")
+        text = (
+            "<b>『𓆩 پنل لینک گروه 𓆪』</b>\n"
+            "𓃦━.━━ 𝓐𝓗🇮🇩 ━━.━𓃦\n\n"
+            "ساخت و مدیریت لینک‌های دعوت گروه."
+        )
         markup = group_links_keyboard()
     elif section == "force_join_settings":
         text = panel_header("تنظیم محتوا پیشرفته", update, "وضعیت هر نوع عضویت اجباری را جداگانه روشن یا خاموش کن.")
