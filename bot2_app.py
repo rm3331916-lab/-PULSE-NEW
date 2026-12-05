@@ -492,7 +492,10 @@ def message_lock_matches(msg, text: str) -> list[str]:
         matches.append("username")
     if re.search(r"#[\wآ-ی]+", text):
         matches.append("hashtag")
-    if re.search(r"(?:کیف[\u200c ]?پول|wallet)", text, re.I) or getattr(msg, "invoice", None) is not None or getattr(msg, "successful_payment", None) is not None:
+    # The wallet lock targets Telegram payment payloads only. Ordinary text
+    # mentioning a wallet/payment must remain unaffected.
+    wallet_fields = ("invoice", "successful_payment", "refunded_payment")
+    if any(getattr(msg, field, None) is not None for field in wallet_fields):
         matches.append("wallet")
     if getattr(msg, "location", None) is not None or getattr(msg, "venue", None) is not None:
         matches.append("location")
