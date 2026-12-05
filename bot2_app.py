@@ -1674,6 +1674,12 @@ async def admin_panel_command(update: Update, context: ContextTypes.DEFAULT_TYPE
     if current.status == "creator":
         await message.reply_text("صاحب گروه قابل تغییر نیست.")
         return
+    if current.status == ChatMemberStatus.ADMINISTRATOR:
+        await message.reply_text(
+            "<b>این کاربر از قبل مدیر گروه است.</b>",
+            parse_mode="HTML",
+        )
+        return
     with db() as c:
         row = c.execute("SELECT rights_json FROM bot_managed_admins WHERE chat_id=? AND user_id=?", (update.effective_chat.id, target.id)).fetchone()
         rights_json = row["rights_json"] if row else json.dumps({k:False for k,_,_ in ADMIN_RIGHTS_FIELDS})
@@ -1770,7 +1776,7 @@ async def admin_rights_callback(update: Update, context: ContextTypes.DEFAULT_TY
                 c.execute("DELETE FROM pending_admin_changes WHERE chat_id=? AND user_id=?",(chat.id,target_id)); c.commit()
             target_name = html.escape(target.user.full_name or str(target_id))
             next_text = (
-                '<b>『 پنل دسترسی مدیران 』</b>\\n\\n'
+                '<b>『 پنل دسترسی مدیران 』</b>\\n\\n\\n'
                 f'𓃦━.━━ <a href="tg://user?id={target_id}">{target_name}</a> ━━.━𓃦'
             )
             next_keyboard = bot_permission_keyboard(chat.id,target_id)
