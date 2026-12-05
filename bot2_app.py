@@ -3855,27 +3855,65 @@ def _tag_mentions(rows) -> list[str]:
     return mentions
 
 async def _tag_category_members(chat_id: int, category: str, bot) -> list[dict]:
-    cutoff=(datetime.now(timezone.utc)-timedelta(days=7)).isoformat()
+    # Activity means at least one message in the last 24 hours. Membership is
+    # checked live so users who left/were removed are never tagged from history.
+    cutoff=(datetime.now(timezone.utc)-timedelta(hours=24)).isoformat()
     with db() as c:
-        known=c.execute("SELECT user_id,full_name FROM seen_members WHERE chat_id=? ORDER BY full_name COLLATE NOCASE",(chat_id,)).fetchall()
+        known=c.execute(
+            "SELECT user_id,full_name FROM seen_members WHERE chat_id=? ORDER BY full_name COLLATE NOCASE",
+            (chat_id,),
+        ).fetchall()
         recent_ids={int(r["user_id"]) for r in c.execute(
-            "SELECT DISTINCT user_id FROM daily_user_activity WHERE chat_id=? AND last_seen>=?",(chat_id,cutoff)
+            "SELECT DISTINCT user_id FROM daily_user_activity WHERE chat_id=? AND last_seen>=?",
+            (chat_id,cutoff),
         ).fetchall()}
         new_ids={int(r["added_user_id"]) for r in c.execute(
-            "SELECT added_user_id FROM invited_members WHERE chat_id=? AND datetime(added_at)>=datetime(?)",(chat_id,cutoff)
+            "SELECT added_user_id FROM invited_members WHERE chat_id=? AND datetime(added_at)>=datetime(?)",
+            (chat_id,cutoff),
         ).fetchall()}
+
     known_rows=[{"user_id":int(r["user_id"]),"full_name":r["full_name"] or "کاربر"} for r in known]
     if category.startswith("admins_"):
         admins=await bot.get_chat_administrators(chat_id)
         rows=[{"user_id":m.user.id,"full_name":m.user.full_name or "مدیر"} for m in admins
               if m.status in (ChatMemberStatus.ADMINISTRATOR,"creator") and not m.user.is_bot]
-        if category=="admins_active": rows=[r for r in rows if r["user_id"] in recent_ids]
-        elif category=="admins_inactive": rows=[r for r in rows if r["user_id"] not in recent_ids]
+        if category=="admins_active":
+            rows=[r for r in rows if r["user_id"] in recent_ids]
+        elif category=="admins_inactive":
+            rows=[r for r in rows if r["user_id"] not in recent_ids]
         return rows
-    if category=="users_all": return known_rows
-    if category=="users_active": return [r for r in known_rows if r["user_id"] in recent_ids]
-    if category=="users_inactive": return [r for r in known_rows if r["user_id"] not in recent_ids]
-    if category=="users_new": return [r for r in known_rows if r["user_id"] in new_ids]
+
+    # Telegram does not provide a complete member-list endpoint. Verify every
+    # known candidate with getChatMember, using bounded concurrency. On API
+    # errors we fail closed (skip that user) rather than risk tagging ex-members.
+    semaphore=asyncio.Semaphore(8)
+
+    async def currently_in_group(row):
+        async with semaphore:
+            try:
+                member=await bot.get_chat_member(chat_id,row["user_id"])
+            except TelegramError as exc:
+                LOG.warning(
+                    "Skipping unverified tag candidate chat=%s user=%s: %s",
+                    chat_id,row["user_id"],exc,
+                )
+                return None
+            status=member.status
+            is_current=(status in (
+                ChatMemberStatus.MEMBER, ChatMemberStatus.ADMINISTRATOR, "creator",
+            ) or (status == ChatMemberStatus.RESTRICTED and bool(getattr(member,"is_member",False))))
+            return row if is_current else None
+
+    verified=await asyncio.gather(*(currently_in_group(row) for row in known_rows))
+    current_rows=[row for row in verified if row is not None]
+    if category=="users_all":
+        return current_rows
+    if category=="users_active":
+        return [r for r in current_rows if r["user_id"] in recent_ids]
+    if category=="users_inactive":
+        return [r for r in current_rows if r["user_id"] not in recent_ids]
+    if category=="users_new":
+        return [r for r in current_rows if r["user_id"] in new_ids]
     return []
 
 async def tag_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
