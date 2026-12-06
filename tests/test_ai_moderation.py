@@ -6,6 +6,8 @@ from pulse.ai_moderation import (
     ai_moderation_configured,
     parse_ai_result,
     _moderation_result_to_ai,
+    _local_text_result,
+    _local_ocr_text,
 )
 
 
@@ -50,6 +52,27 @@ class AIModerationTests(unittest.TestCase):
             category_scores=SimpleNamespace(harassment=0.01),
         )
         self.assertIsNone(_moderation_result_to_ai(result))
+
+    def test_local_text_moderation_works_without_api_key(self):
+        with patch.dict("os.environ", {}, clear=True):
+            spam = _local_text_result("درآمد تضمینی")
+            ordinary = _local_text_result("سلام، روز خوبی داشته باشید")
+        self.assertEqual(spam.category, "spam")
+        self.assertGreaterEqual(spam.confidence, 0.94)
+        self.assertIsNone(ordinary)
+
+    def test_local_ocr_ignores_low_confidence_garbage(self):
+        import sys
+        fake_ocr = SimpleNamespace(
+            Output=SimpleNamespace(DICT="dict"),
+            image_to_data=lambda *args, **kwargs: {
+                "text": ["سلام", "کصکش"],
+                "conf": ["92", "20"],
+            },
+        )
+        with patch.dict(sys.modules, {"pytesseract": fake_ocr}):
+            extracted = _local_ocr_text([object()])
+        self.assertEqual(extracted, "سلام")
 
     def test_dedicated_moderation_maps_sexual_content(self):
         result = SimpleNamespace(
