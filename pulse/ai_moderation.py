@@ -235,7 +235,7 @@ async def image_contains_profanity(bot, message) -> bool:
         )
         visible_text = response.choices[0].message.content or ""
         return bool(re.search(
-            r"(?<![\\w])(?:کصکش|کص|کیر|جنده|حرومزاده)(?![\\w])|"
+            r"(?<![\w])(?:کصکش|کص|کیر|جنده|حرومزاده)(?![\w])|"
             r"(?<![A-Za-z])(?:fuck|shit|bitch)(?![A-Za-z])",
             visible_text,
             re.I,
