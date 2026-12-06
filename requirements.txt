@@ -1,2 +1,2 @@
 python-telegram-bot==22.5
-openai>=1.55,<3
+openai>=1.55,<3\nPillow>=10.4,<13\n
