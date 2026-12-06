@@ -47,6 +47,7 @@ USER_ACTIVITY: dict[tuple[int, int], deque[float]] = defaultdict(deque)
 ADMIN_CACHE: dict[int, tuple[float, set[int]]] = {}
 REPEAT_ACTIVITY: dict[tuple[int, int], deque[str]] = defaultdict(deque)
 MEDIA_REPEAT_ACTIVITY: dict[tuple[int, int], deque[tuple[float, str]]] = defaultdict(deque)
+SPAM_MESSAGE_ACTIVITY: dict[tuple[int, int], deque[tuple[float, str, Optional[str], int]]] = defaultdict(deque)
 WELCOME_DEFAULT = "به گروه خوش آمدید، {name}."
 STATS_TIMEZONE_NAME = os.getenv("BOT_STATS_TIMEZONE", "Asia/Tehran")
 try:
@@ -4151,6 +4152,17 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
     q.append(now)
     while q and now-q[0] > FLOOD_WINDOW:
         q.popleft()
+    # Keep message IDs briefly so confirmed repeat bursts can remove earlier
+    # messages as well as the message that crosses the detection threshold.
+    spam_activity = SPAM_MESSAGE_ACTIVITY[key]
+    normalized_text = re.sub(r"\s+", " ", text.casefold()).strip()[:180] if text.strip() else ""
+    current_signature = media_signature(msg)
+    spam_activity.append((now, normalized_text, current_signature, msg.message_id))
+    while spam_activity and now - spam_activity[0][0] > 30.0:
+        spam_activity.popleft()
+    while len(spam_activity) > 12:
+        spam_activity.popleft()
+    delete_message_ids: list[int] = []
     reason: Optional[str] = None
     action = 0
     matched_locks = message_lock_matches(msg, text)
@@ -4193,15 +4205,16 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
         else:
             # Layer 2: repeated identical text from the same sender.
             repeats = REPEAT_ACTIVITY[key]
-            if text.strip():
-                repeats.append(re.sub(r"\s+"," ",text.casefold())[:180])
+            if normalized_text:
+                repeats.append(normalized_text)
                 while len(repeats)>4: repeats.popleft()
-                if len(repeats)>=4 and len(set(repeats))==1:
+                if len(repeats)>=3 and len(set(list(repeats)[-3:]))==1:
                     reason, action = "repeat", int(s.get("anti_spam_action", 1) or 0)
+                    delete_message_ids = [item[3] for item in spam_activity if item[1] == normalized_text]
             # Layer 3: repeated identical sticker/GIF/photo/video/file/audio.
             # Telegram's file_unique_id is checked locally; nothing is downloaded.
             if not reason:
-                signature = media_signature(msg)
+                signature = current_signature
                 if signature:
                     media_repeats = MEDIA_REPEAT_ACTIVITY[key]
                     media_repeats.append((now, signature))
@@ -4209,6 +4222,7 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
                         media_repeats.popleft()
                     if sum(1 for _, item in media_repeats if item == signature) >= 3:
                         reason, action = "media_repeat", int(s.get("anti_spam_action", 1) or 0)
+                        delete_message_ids = [item[3] for item in spam_activity if item[2] == signature]
     # The umbrella media lock is content-based: it scans supported image/GIF/
     # sticker payloads for visible profanity, but never blocks media by type.
     # The separate profanity lock keeps its existing behavior. Scan failures
@@ -4272,9 +4286,22 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
         return
     if action == 1:
         try:
-            await msg.delete()
-            with db() as c:
-                c.execute("UPDATE activity SET deleted=deleted+1 WHERE chat_id=?", (chat.id,)); c.commit()
+            # Confirmed repeat bursts are removed as a whole, including the first message.
+            targets = list(dict.fromkeys(delete_message_ids or [msg.message_id]))
+            deleted_count = 0
+            for message_id in targets:
+                try:
+                    await context.bot.delete_message(chat.id, message_id)
+                    deleted_count += 1
+                except TelegramError as exc:
+                    LOG.warning(
+                        "Could not delete burst message %s for %s in %s: %s",
+                        message_id, reason, chat.id, exc,
+                    )
+            if deleted_count:
+                with db() as c:
+                    c.execute("UPDATE activity SET deleted=deleted+? WHERE chat_id=?", (deleted_count, chat.id))
+                    c.commit()
         except TelegramError as exc:
             LOG.warning("Could not delete message for %s in %s: %s", reason, chat.id, exc)
         # A lock configured as "delete message" must do nothing else:
