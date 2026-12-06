@@ -59,6 +59,7 @@ PERSIAN_COMMAND_ALIASES = {
     "دسترسی مدیران": "admin_access", "دسترسی": "admin_access", "ویژه": "special_member", "تنظیم ویژه": "special_member", "لغو ویژه": "special_revoke",
     "حذف ادمین": "demote_admin", "حذف مدیر": "demote_admin", "promoteadmin": "admin_panel", "demoteadmin": "demote_admin",
     "تگ": "tag", "tag": "tag",
+    "پین": "pin_message", "سنجاق": "pin_message",
     "مالک": "owner", "پشتیبانی": "support",
     "پاکسازی لیست سکوت": "clear_mutes", "لیست سکوت": "list_mutes",
     "پاکسازی لیست بن": "clear_bans", "لیست بن": "list_bans",
@@ -835,6 +836,7 @@ def command_bot_feature(update: Update) -> str | None:
         "report": "report_dm", "subscription": "configuration", "link_panel": "links", "links": "links",
         "admin_panel": "admin_management", "admin_access": "admin_management", "admins": "admin_management", "panel": "panel_access", "settings": "configuration",
         "special_member": "admin_management", "special_revoke": "admin_management",
+        "pin_message": "pin",
     }
     return mapping.get(command)
 
@@ -3861,12 +3863,50 @@ async def delete_join_leave_service_message(update: Update, context: ContextType
         return
     # Deliberately target only join/leave service notices. Welcome messages sent
     # by this bot and pin/unpin notices are not included.
-    if not (getattr(message, "new_chat_members", None) or getattr(message, "left_chat_member", None)):
+    if not (getattr(message, "new_chat_members", None) or getattr(message, "left_chat_member", None) or getattr(message, "pinned_message", None)):
         return
     try:
         await message.delete()
     except TelegramError as exc:
         LOG.warning("Could not delete join/leave service message in group %s: %s", chat.id, exc)
+
+
+async def pin_message_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    chat, user, message = update.effective_chat, update.effective_user, update.effective_message
+    if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP) or not user or not message:
+        return
+    raw = normalize_text_command(message.text or "")
+    is_sanjagh = raw == "سنجاق"
+    denied_text = (
+        "● شما در گروه دسترسی سنجاق کردن غیر فعال است"
+        if is_sanjagh else "● شما دسترسی پین کردن در گروه غیر فعال است"
+    )
+    if not await is_group_admin(update, context):
+        return
+    if not await is_group_installed(chat.id):
+        return
+    if not await is_channel_member(user.id, context.bot):
+        await channel_join_prompt(message)
+        return
+    if not await bot_feature_allowed(chat.id, user.id, "pin", context.bot):
+        await message.reply_text(f"<b>{html.escape(denied_text)}</b>", parse_mode="HTML")
+        return
+    target = message.reply_to_message
+    if not target:
+        await message.reply_text("برای سنجاق‌کردن، روی پیام موردنظر ریپلای کن و بنویس «پین» یا «سنجاق».")
+        return
+    try:
+        bot_member = await context.bot.get_chat_member(chat.id, context.bot.id)
+        if bot_member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator") or not getattr(bot_member, "can_pin_messages", False):
+            await message.reply_text("ربات باید مدیر گروه و دارای دسترسی سنجاق‌کردن پیام‌ها باشد.")
+            return
+        await context.bot.pin_chat_message(chat_id=chat.id, message_id=target.message_id, disable_notification=True)
+    except TelegramError as exc:
+        LOG.warning("Could not pin message %s in group %s: %s", target.message_id, chat.id, exc)
+        await message.reply_text("سنجاق‌کردن پیام انجام نشد؛ دسترسی ربات و امکان سنجاق این پیام را بررسی کن.")
+        return
+    success_text = "● پیام مورد نظر سنجاق شد" if is_sanjagh else "● پیام مورد نظر پین شد"
+    await message.reply_text(f"<b>{html.escape(success_text)}</b>", parse_mode="HTML")
 
 
 async def hacker_lock_enable_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -4417,6 +4457,7 @@ async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE)
         "member_statistics": member_statistics, "active_members": active_members,
         "member_topics": member_topics,
         "hacker_lock_enable": hacker_lock_enable_command,
+        "pin_message": pin_message_command,
         "hacker_lock_disable": hacker_lock_disable_command,
     }
     callback = callbacks.get(command_name)
@@ -4440,7 +4481,7 @@ def register_handlers(application: Application) -> None:
     # This runs before the welcome handler, which still sends the bot's own welcome.
     application.add_handler(
         MessageHandler(
-            filters.StatusUpdate.NEW_CHAT_MEMBERS | filters.StatusUpdate.LEFT_CHAT_MEMBER,
+            filters.StatusUpdate.NEW_CHAT_MEMBERS | filters.StatusUpdate.LEFT_CHAT_MEMBER | filters.StatusUpdate.PINNED_MESSAGE,
             delete_join_leave_service_message,
         ),
         group=-2,
