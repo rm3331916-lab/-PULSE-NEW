@@ -85,6 +85,7 @@ PERSIAN_COMMAND_ALIASES = {
     "شناسایی عضو": "member_report", "پرونده عضو": "member_report", "گزارش عضو": "member_report",
     "بررسی عضو": "suspicious_member_check", "آمار اعضا": "member_statistics",
     "اعضای فعال": "active_members", "تحلیل پیام": "member_topics",
+    "قفل هکر فعال": "hacker_lock_enable", "قفل هکر غیر فعال": "hacker_lock_disable", "قفل هکر غیرفعال": "hacker_lock_disable",
 }
 
 def fancy_button_label(text: str) -> str:
@@ -559,6 +560,8 @@ def init_db() -> None:
             anti_betrayal_mode TEXT NOT NULL DEFAULT 'smart',
             anti_betrayal_minutes INTEGER NOT NULL DEFAULT 2,
             anti_betrayal_sensitivity INTEGER NOT NULL DEFAULT 8,
+            hacker_lock_enabled INTEGER NOT NULL DEFAULT 0,
+            hacker_lock_action INTEGER NOT NULL DEFAULT 0,
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
         CREATE TABLE IF NOT EXISTS anti_betrayal_events(
@@ -673,6 +676,11 @@ def init_db() -> None:
                     c.execute(f"ALTER TABLE group_settings ADD COLUMN {field} {sql_type} NOT NULL DEFAULT '{default}'")
                 else:
                     c.execute(f"ALTER TABLE group_settings ADD COLUMN {field} {sql_type} NOT NULL DEFAULT {default}")
+            except sqlite3.OperationalError:
+                pass
+        for field, default in (("hacker_lock_enabled", 0), ("hacker_lock_action", 0)):
+            try:
+                c.execute(f"ALTER TABLE group_settings ADD COLUMN {field} INTEGER NOT NULL DEFAULT {default}")
             except sqlite3.OperationalError:
                 pass
         for field, default in (("warning_limit", 3), ("warning_action", "kick"), ("warning_mute_minutes", 60)):
@@ -951,7 +959,7 @@ def list_page_keyboard(page: int = 1) -> InlineKeyboardMarkup:
 
 SETTINGS_ITEMS = [
     ("قفل ها", "panel:locks"),
-    ("قفل های گروه", "panel:group_locks"),
+    ("قفل هوشمند", "panel:group_locks"),
     ("تنظیمات پیشرفته", "panel:advanced_settings"),
     ("تایید و برگشت", "panel:home"),
 ]
@@ -977,6 +985,24 @@ def anti_betrayal_keyboard(s: dict) -> InlineKeyboardMarkup:
         [InlineKeyboardButton(fancy_button_label("◀ برگشت"), callback_data="panel:home")],
     ])
 
+HACKER_LOCK_ACTIONS = (
+    ("mute", 4, "حالت سکوت"),
+    ("delete", 1, "حالت حذف"),
+    ("ban", 2, "حالت مسدود"),
+    ("warn", 3, "حالت اخطار"),
+    ("off", 0, "حالت غیرفعال"),
+)
+
+def hacker_lock_keyboard(s: dict) -> InlineKeyboardMarkup:
+    selected = int(s.get("hacker_lock_action", 0) or 0)
+    enabled = int(s.get("hacker_lock_enabled", 0) or 0)
+    rows = [[InlineKeyboardButton(fancy_button_label(f"{toggle(enabled)} قفل هکر"), callback_data="hackerlock:toggle")]]
+    for key, action, label in HACKER_LOCK_ACTIONS:
+        mark = "★" if selected == action else "☆"
+        rows.append([InlineKeyboardButton(fancy_button_label(f"{mark} {label}"), callback_data=f"hackerlock:mode:{key}")])
+    rows.append([InlineKeyboardButton(fancy_button_label("بازگشت به قفل هوشمند"), callback_data="panel:group_locks")])
+    return InlineKeyboardMarkup(rows)
+
 def settings_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [InlineKeyboardButton(fancy_button_label(label), callback_data=callback)]
@@ -985,6 +1011,8 @@ def settings_keyboard() -> InlineKeyboardMarkup:
 
 def settings_submenu_keyboard(section: str = "advanced_settings") -> InlineKeyboardMarkup:
     rows = []
+    if section == "group_locks":
+        rows.append([InlineKeyboardButton(fancy_button_label("قفل هکر"), callback_data="hackerlock:open")])
     if section == "advanced_settings":
         rows.append([InlineKeyboardButton(fancy_button_label("تنظیم محتوا پیشرفته"), callback_data="panel:force_join_settings")])
         rows.append([InlineKeyboardButton(fancy_button_label("صفحه بعد"), callback_data="panel:advanced_settings_last")])
@@ -2432,17 +2460,24 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
         markup = lock_page_keyboard(page, s)
     elif section in ("group_locks", "advanced_settings", "advanced_settings_last"):
         titles = {
-            "group_locks": "قفل های گروه",
+            "group_locks": "قفل هوشمند",
             "advanced_settings": "تنظیمات پیشرفته | صفحه اول",
             "advanced_settings_last": "تنظیمات پیشرفته | صفحه دوم",
         }
         hints = {
-            "group_locks": "این بخش جدا از قفل‌های پیام هنوز تنظیمات عملیاتی تعریف‌شده‌ای ندارد.",
+            "group_locks": "محافظت هوشمند در برابر پیوندهای فیشینگ، کلاهبرداری، بدافزار و اسپم مشکوک.",
             "advanced_settings": "تنظیم محتوا پیشرفته و سایر تنظیمات گروه در صفحه‌های بعدی قرار دارند.",
             "advanced_settings_last": "وضعیت ربات‌ها و نوع فورواردهای قابل حذف را انتخاب کن.",
         }
         text = panel_header(titles[section], update, hints[section])
         markup = advanced_settings_page2_keyboard(s) if section == "advanced_settings_last" else settings_submenu_keyboard(section)
+    elif section == "hacker_lock":
+        enabled = int(s.get("hacker_lock_enabled", 0) or 0)
+        action = int(s.get("hacker_lock_action", 0) or 0)
+        action_label = next((label for _, value, label in HACKER_LOCK_ACTIONS if value == action), "حالت غیرفعال")
+        text = panel_header("قفل هکر", update, "تحلیل پیام‌ها و پیوندهای مشکوک؛ تشخیص بر پایه محتوای پیام است، نه هویت یا صرف ورود عضو. برای تحلیل هوش مصنوعی باید OPENAI_API_KEY در Railway تنظیم باشد.")
+        text += f"\n\nوضعیت: {'فعال' if enabled else 'غیرفعال'}\nعملکرد انتخاب‌شده: {action_label}"
+        markup = hacker_lock_keyboard(s)
     elif section == "links":
         text = (
             "<b>『𓆩 پنل لینک گروه 𓆪』</b>\n"
@@ -2629,6 +2664,51 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         if required_feature and not await bot_feature_allowed(chat.id, q.from_user.id, required_feature, context.bot):
             await q.answer("مالک گروه دسترسی این بخش را برایت فعال نکرده است.", show_alert=True)
             return
+    if data.startswith("hackerlock:"):
+        if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+            await q.answer("این تنظیم فقط داخل گروه قابل استفاده است.", show_alert=True)
+            return
+        try:
+            member = await context.bot.get_chat_member(chat.id, q.from_user.id)
+        except TelegramError:
+            await q.answer("بررسی دسترسی شما ممکن نشد.", show_alert=True)
+            return
+        if member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator") and not is_owner(q.from_user.id):
+            await q.answer("فقط مدیران گروه می‌توانند تنظیم قفل هوشمند را تغییر دهند.", show_alert=True)
+            return
+        parts = data.split(":")
+        if len(parts) == 2 and parts[1] == "open":
+            await show_panel(Update(update.update_id, callback_query=q), context, "hacker_lock")
+            return
+        if len(parts) == 2 and parts[1] == "toggle":
+            current = int(settings(chat.id).get("hacker_lock_enabled", 0) or 0)
+            with db() as c:
+                c.execute("UPDATE group_settings SET hacker_lock_enabled=?,updated_at=CURRENT_TIMESTAMP WHERE chat_id=?", (0 if current else 1, chat.id))
+                c.commit()
+        elif len(parts) == 3 and parts[1] == "mode":
+            action_map = {key: action for key, action, _ in HACKER_LOCK_ACTIONS}
+            if parts[2] not in action_map:
+                await q.answer("حالت انتخاب‌شده معتبر نیست.", show_alert=True)
+                return
+            action = action_map[parts[2]]
+            if action in (1, 2, 4):
+                try:
+                    bot_member = await context.bot.get_chat_member(chat.id, context.bot.id)
+                except TelegramError:
+                    await q.answer("دسترسی ربات بررسی نشد.", show_alert=True)
+                    return
+                required = "can_delete_messages" if action == 1 else "can_restrict_members"
+                if bot_member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator") or not getattr(bot_member, required, False):
+                    await q.answer("برای این حالت، ربات باید مدیر و دارای دسترسی لازم باشد.", show_alert=True)
+                    return
+            with db() as c:
+                c.execute("UPDATE group_settings SET hacker_lock_action=?,updated_at=CURRENT_TIMESTAMP WHERE chat_id=?", (action, chat.id))
+                c.commit()
+        else:
+            await q.answer("گزینه قفل هکر نامعتبر است.", show_alert=True)
+            return
+        await show_panel(Update(update.update_id, callback_query=q), context, "hacker_lock")
+        return
     if data.startswith("anti_betrayal:"):
         if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
             await q.answer("این تنظیم فقط داخل گروه قابل استفاده است.", show_alert=True)
@@ -3789,6 +3869,32 @@ async def delete_join_leave_service_message(update: Update, context: ContextType
         LOG.warning("Could not delete join/leave service message in group %s: %s", chat.id, exc)
 
 
+async def hacker_lock_enable_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    chat, message = update.effective_chat, update.effective_message
+    if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP) or not message:
+        return
+    if not await require_admin(update, context):
+        return
+    ensure_group(chat.id, chat.title or "")
+    with db() as c:
+        c.execute("UPDATE group_settings SET hacker_lock_enabled=1,updated_at=CURRENT_TIMESTAMP WHERE chat_id=?", (chat.id,))
+        c.commit()
+    await message.reply_text("● هکر هوشمند فعال شد")
+
+
+async def hacker_lock_disable_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    chat, message = update.effective_chat, update.effective_message
+    if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP) or not message:
+        return
+    if not await require_admin(update, context):
+        return
+    ensure_group(chat.id, chat.title or "")
+    with db() as c:
+        c.execute("UPDATE group_settings SET hacker_lock_enabled=0,updated_at=CURRENT_TIMESTAMP WHERE chat_id=?", (chat.id,))
+        c.commit()
+    await message.reply_text("● هکر هوشمند غیرفعال شد")
+
+
 async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     msg, chat = update.effective_message, update.effective_chat
     # Prefer the sender attached to the message itself; this is the Telegram
@@ -3898,10 +4004,19 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
                 while len(repeats)>4: repeats.popleft()
                 if len(repeats)>=4 and len(set(repeats))==1:
                     reason, action = "repeat", 1
-    # The AI analyzes message text/captions, not account identity or client software.
-    # It only auto-deletes high-confidence violations; it never bans based on an AI guess.
-    if not reason and text.strip() and s.get("ai_moderation", 1):
+    # AI evaluates message content and URLs only; it never identifies a person as a hacker.
+    # The dedicated hacker lock acts only on high-confidence spam/scam/phishing/malware results.
+    ai_result = None
+    if not reason and text.strip() and int(s.get("hacker_lock_enabled", 0) or 0):
         ai_result = await analyze_message(text)
+        if ai_result and ai_result.confidence >= 0.94 and ai_result.category in ("spam", "scam", "phishing", "malware"):
+            reason = "hacker_lock"
+            action = int(s.get("hacker_lock_action", 0) or 0)
+            LOG.info("Hacker lock matched chat=%s user=%s category=%s confidence=%.2f action=%s", chat.id, user.id, ai_result.category, ai_result.confidence, action)
+    # General AI moderation remains independent and preserves its previous behavior.
+    if not reason and text.strip() and s.get("ai_moderation", 1):
+        if ai_result is None:
+            ai_result = await analyze_message(text)
         if ai_result and ai_result.confidence >= 0.94:
             if ai_result.category in ("spam", "scam", "phishing", "malware"):
                 reason, action = "ai_spam", 1
@@ -3912,8 +4027,8 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
                     "AI moderation matched chat=%s user=%s category=%s confidence=%.2f",
                     chat.id, user.id, ai_result.category, ai_result.confidence,
                 )
-    if reason in ("spam", "repeat", "ai_spam"):
-        signal_reason = {"spam": "الگوی پیام تبلیغاتی/اسپم", "repeat": "تکرار پیام", "ai_spam": "تشخیص اسپم با اطمینان بالا"}[reason]
+    if reason in ("spam", "repeat", "ai_spam", "hacker_lock"):
+        signal_reason = {"spam": "الگوی پیام تبلیغاتی/اسپم", "repeat": "تکرار پیام", "ai_spam": "تشخیص اسپم با اطمینان بالا", "hacker_lock": "پیوند یا محتوای مشکوک با اطمینان بالا"}[reason]
         with db() as c:
             c.execute(
                 "INSERT INTO tabchi_signals(chat_id,user_id,username,full_name,reason,last_seen) "
@@ -4301,6 +4416,8 @@ async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE)
         "member_report": member_report, "suspicious_member_check": suspicious_member_check,
         "member_statistics": member_statistics, "active_members": active_members,
         "member_topics": member_topics,
+        "hacker_lock_enable": hacker_lock_enable_command,
+        "hacker_lock_disable": hacker_lock_disable_command,
     }
     callback = callbacks.get(command_name)
     if callback:
