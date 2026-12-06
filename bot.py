@@ -29,6 +29,10 @@ def main() -> None:
     application = (
         Application.builder()
         .token(settings.bot_token)
+        # Process incoming updates concurrently so slow media scans do not queue
+        # later spam messages behind the first download/OCR/moderation request.
+        # This bot does not register ConversationHandler instances.
+        .concurrent_updates(16)
         .post_init(post_init)
         .build()
     )
