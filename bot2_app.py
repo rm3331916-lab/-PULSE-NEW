@@ -4261,16 +4261,24 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
         if text_spam_reason(text):
             reason, action = "spam", int(s.get("anti_spam_action", 1) or 0)
         else:
-            # Layer 2: repeated identical text from the same sender.
-            repeats = REPEAT_ACTIVITY[key]
-            if normalized_text:
-                repeats.append(normalized_text)
-                while len(repeats)>4: repeats.popleft()
-                delete_message_ids = repeated_burst_message_ids(spam_activity, text=normalized_text)
-                if delete_message_ids:
-                    reason, action = "repeat", int(s.get("anti_spam_action", 1) or 0)
-            # Layer 3: repeated identical sticker/GIF/photo/video/file/audio.
-            # Telegram's file_unique_id is checked locally; nothing is downloaded.
+            # Layer 2: inspect visible text inside supported media. Photos,
+            # GIFs/animations, videos and stickers are checked by local OCR.
+            # The media type itself is never considered spam.
+            if message_media_types(msg) and await image_contains_profanity(
+                context.bot, msg, spam_only=True
+            ):
+                reason, action = "media_spam", int(s.get("anti_spam_action", 1) or 0)
+            # Layer 3: repeated identical text from the same sender.
+            if not reason:
+                repeats = REPEAT_ACTIVITY[key]
+                if normalized_text:
+                    repeats.append(normalized_text)
+                    while len(repeats)>4: repeats.popleft()
+                    delete_message_ids = repeated_burst_message_ids(spam_activity, text=normalized_text)
+                    if delete_message_ids:
+                        reason, action = "repeat", int(s.get("anti_spam_action", 1) or 0)
+            # Layer 4: repeated identical media, including GIF/animation files.
+            # Three matching messages in a short window are required.
             if not reason:
                 signature = current_signature
                 if signature:
@@ -4322,8 +4330,8 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
             "Moderation decision chat=%s reason=%s action=%s matched_locks=%s media_types=%s",
             chat.id, reason, action, matched_locks, message_media_types(msg),
         )
-    if reason in ("spam", "repeat", "media_repeat", "ai_spam", "hacker_lock"):
-        signal_reason = {"spam": "الگوی پیام تبلیغاتی/اسپم", "repeat": "تکرار پیام", "media_repeat": "تکرار رسانه", "ai_spam": "تشخیص اسپم با اطمینان بالا", "hacker_lock": "پیوند یا محتوای مشکوک با اطمینان بالا"}[reason]
+    if reason in ("spam", "media_spam", "repeat", "media_repeat", "ai_spam", "hacker_lock"):
+        signal_reason = {"spam": "الگوی پیام تبلیغاتی/اسپم", "media_spam": "متن اسپم شناسایی‌شده در رسانه", "repeat": "تکرار پیام", "media_repeat": "تکرار رسانه", "ai_spam": "تشخیص اسپم با اطمینان بالا", "hacker_lock": "پیوند یا محتوای مشکوک با اطمینان بالا"}[reason]
         with db() as c:
             c.execute(
                 "INSERT INTO tabchi_signals(chat_id,user_id,username,full_name,reason,last_seen) "
