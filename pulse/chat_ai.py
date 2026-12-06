@@ -8,7 +8,6 @@ from __future__ import annotations
 import logging
 import os
 from collections import OrderedDict
-from typing import Iterable
 
 LOG = logging.getLogger("PULSE_CHAT_AI")
 _SESSIONS: OrderedDict[tuple[int, int], list[dict[str, str]]] = OrderedDict()
@@ -54,34 +53,36 @@ async def ask_chat_ai(chat_id: int, user_id: int, prompt: str) -> str:
     )
     key = (int(chat_id), int(user_id))
     history = _history_for(key)
-    response = await client.chat.completions.create(
-        model=os.environ["PULSE_CHAT_AI_MODEL"].strip(),
-        temperature=0.4,
-        max_tokens=650,
-        messages=[
-            {
-                "role": "system",
-                "content": (
-                    "You are PULSE, a helpful Persian-speaking assistant in a Telegram group. "
-                    "Answer clearly and respectfully in the language used by the member. "
-                    "If uncertain, say so. Do not claim to have performed actions you cannot do."
-                ),
-            },
-            *history,
-            {"role": "user", "content": prompt[:3000]},
-        ],
-    )
-    answer = (response.choices[0].message.content or "").strip()
-    if not answer:
-        raise RuntimeError("empty response from AI provider")
+    try:
+        response = await client.chat.completions.create(
+            model=os.environ["PULSE_CHAT_AI_MODEL"].strip(),
+            temperature=0.4,
+            max_tokens=650,
+            messages=[
+                {
+                    "role": "system",
+                    "content": (
+                        "You are PULSE, a helpful Persian-speaking assistant in a Telegram group. "
+                        "Answer clearly and respectfully in the language used by the member. "
+                        "If uncertain, say so. Do not claim to have performed actions you cannot do."
+                    ),
+                },
+                *history,
+                {"role": "user", "content": prompt[:3000]},
+            ],
+        )
+        answer = (response.choices[0].message.content or "").strip()
+        if not answer:
+            raise RuntimeError("empty response from AI provider")
 
-    updated = history + [
-        {"role": "user", "content": prompt[:3000]},
-        {"role": "assistant", "content": answer[:4000]},
-    ]
-    _SESSIONS[key] = updated[-_MAX_TURNS * 2 :]
-    _SESSIONS.move_to_end(key)
-    while len(_SESSIONS) > _MAX_SESSIONS:
-        _SESSIONS.popitem(last=False)
-    await client.close()
-    return answer[:4000]
+        updated = history + [
+            {"role": "user", "content": prompt[:3000]},
+            {"role": "assistant", "content": answer[:4000]},
+        ]
+        _SESSIONS[key] = updated[-_MAX_TURNS * 2 :]
+        _SESSIONS.move_to_end(key)
+        while len(_SESSIONS) > _MAX_SESSIONS:
+            _SESSIONS.popitem(last=False)
+        return answer[:4000]
+    finally:
+        await client.close()
