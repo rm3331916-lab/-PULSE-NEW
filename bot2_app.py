@@ -649,7 +649,7 @@ def init_db() -> None:
         CREATE TABLE IF NOT EXISTS blocked_sticker_ids(
             file_unique_id TEXT PRIMARY KEY,
             category TEXT NOT NULL DEFAULT 'sexual_content',
-            confidence REAL NOT NULL,
+            threshold_used REAL NOT NULL,
             detected_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
         CREATE TABLE IF NOT EXISTS seen_members(
@@ -4186,7 +4186,7 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
         if await image_contains_profanity(context.bot, msg, sexual_only=True):
             with db() as c:
                 c.execute(
-                    "INSERT OR IGNORE INTO blocked_sticker_ids(file_unique_id,category,confidence) "
+                    "INSERT OR IGNORE INTO blocked_sticker_ids(file_unique_id,category,threshold_used) "
                     "VALUES(?, 'sexual_content', ?)",
                     (sticker_unique_id, float(os.getenv("PULSE_IMAGE_SEXUAL_THRESHOLD", "0.80"))),
                 )
