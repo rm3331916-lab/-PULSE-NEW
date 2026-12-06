@@ -1265,9 +1265,9 @@ async def chat_ai_mention_handler(update: Update, context: ContextTypes.DEFAULT_
     )
     text_value = msg.text or msg.caption or ""
     bot_username = (getattr(context.bot, "username", None) or "").strip()
-    if bot_username and re.search(r"(?i)(?<![\\w])@" + re.escape(bot_username) + r"(?![\\w])", text_value):
+    if bot_username and re.search(r"(?i)(?<![\w])@" + re.escape(bot_username) + r"(?![\w])", text_value):
         addressed = True
-        text_value = re.sub(r"(?i)(?<![\\w])@" + re.escape(bot_username) + r"(?![\\w])", "", text_value).strip()
+        text_value = re.sub(r"(?i)(?<![\w])@" + re.escape(bot_username) + r"(?![\w])", "", text_value).strip()
     if not addressed:
         return
     if not text_value and msg.reply_to_message:
