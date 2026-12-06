@@ -17,6 +17,7 @@ from typing import Optional
 from zoneinfo import ZoneInfo
 
 from pulse.ai_moderation import analyze_message, ai_moderation_configured, image_contains_profanity
+from pulse.chat_ai import ask_chat_ai, chat_ai_configured
 from pulse.spam_detection import text_spam_reason, media_signature
 from pulse.user_intelligence import (
     register_user_intelligence, member_report, suspicious_member_check,
@@ -56,7 +57,7 @@ WEEKDAY_FA = ["دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشن
 
 # Plain Persian text aliases are supported in groups alongside the existing /commands.
 PERSIAN_COMMAND_ALIASES = {
-    "شروع": "start", "راهنما": "help", "پنل": "panel", "پنل لینک": "link_panel", "لینک": "link_panel", "نصب": "install", "لقب ربات": "nickname",
+    "شروع": "start", "راهنما": "help", "هوش مصنوعی": "ask_ai", "پنل": "panel", "پنل لینک": "link_panel", "لینک": "link_panel", "نصب": "install", "لقب ربات": "nickname",
     "ادمین": "admin_panel", "مدیران": "admin_panel", "تنظیم ادمین": "admin_panel", "افزودن مدیر": "admin_panel",
     "دسترسی مدیران": "admin_access", "دسترسی": "admin_access", "ویژه": "special_member", "تنظیم ویژه": "special_member", "لغو ویژه": "special_revoke",
     "حذف ادمین": "demote_admin", "حذف مدیر": "demote_admin", "promoteadmin": "admin_panel", "demoteadmin": "demote_admin",
@@ -1221,6 +1222,59 @@ async def install_command(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         [InlineKeyboardButton(fancy_button_label("اشتراک یک‌ساله"), callback_data="install:plan:12")],
     ]
     await message.reply_text(panel_header("نصب و فعال‌سازی PULSE", update, "مدت اشتراک این گروه را انتخاب کن."), reply_markup=InlineKeyboardMarkup(rows), parse_mode="HTML")
+
+async def chat_ai_request(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    msg, chat, user = update.effective_message, update.effective_chat, update.effective_user
+    if not msg or not chat or not user or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+        return
+    if not await is_group_installed(chat.id):
+        return
+    prompt = " ".join(getattr(context, "args", []) or []).strip()
+    if not prompt and msg.reply_to_message and msg.reply_to_message.from_user:
+        if msg.reply_to_message.from_user.id == context.bot.id:
+            prompt = (msg.text or msg.caption or "").strip()
+    if not prompt:
+        await msg.reply_text("برای پرسیدن سؤال، بنویس: هوش مصنوعی سؤال شما")
+        return
+    await _send_chat_ai_answer(msg, chat.id, user.id, prompt)
+
+
+async def _send_chat_ai_answer(message, chat_id: int, user_id: int, prompt: str) -> None:
+    if not chat_ai_configured():
+        await message.reply_text("دستیار هوشمند هنوز توسط مدیر ربات پیکربندی و فعال نشده است.")
+        return
+    try:
+        answer = await ask_chat_ai(chat_id, user_id, prompt)
+    except Exception as exc:
+        LOG.warning("Conversational AI request failed in chat=%s: %s", chat_id, exc)
+        await message.reply_text("فعلاً پاسخ‌گویی هوشمند در دسترس نیست؛ کمی بعد دوباره امتحان کن.")
+        return
+    await message.reply_text(answer[:4000])
+
+
+async def chat_ai_mention_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    msg, chat, user = update.effective_message, update.effective_chat, update.effective_user
+    if not msg or not chat or not user or user.is_bot:
+        return
+    if chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP) or not await is_group_installed(chat.id):
+        return
+    addressed = bool(
+        msg.reply_to_message
+        and msg.reply_to_message.from_user
+        and msg.reply_to_message.from_user.id == context.bot.id
+    )
+    text_value = msg.text or msg.caption or ""
+    bot_username = (getattr(context.bot, "username", None) or "").strip()
+    if bot_username and re.search(r"(?i)(?<![\\w])@" + re.escape(bot_username) + r"(?![\\w])", text_value):
+        addressed = True
+        text_value = re.sub(r"(?i)(?<![\\w])@" + re.escape(bot_username) + r"(?![\\w])", "", text_value).strip()
+    if not addressed:
+        return
+    if not text_value and msg.reply_to_message:
+        text_value = (msg.reply_to_message.text or msg.reply_to_message.caption or "").strip()
+    if text_value:
+        await _send_chat_ai_answer(msg, chat.id, user.id, text_value)
+
 
 async def bot_keyword_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     msg, chat = update.effective_message, update.effective_chat
@@ -4562,7 +4616,7 @@ async def text_command_alias(update: Update, context: ContextTypes.DEFAULT_TYPE)
     command_name, args = resolved
     context._args = args
     callbacks = {
-        "start": start, "help": help_command, "ping": ping, "id": show_id, "install": install_command, "nickname": nickname_command, "link_panel": link_panel_command,
+        "start": start, "help": help_command, "ask_ai": chat_ai_request, "ping": ping, "id": show_id, "install": install_command, "nickname": nickname_command, "link_panel": link_panel_command,
         "force_join_enable": force_join_enable_command, "force_join_disable": force_join_disable_command,
         "bot_status_limited": bot_status_limited_command, "bot_status_blocked": bot_status_blocked_command,
         "forward_status_channel": forward_status_channel_command, "forward_status_user": forward_status_user_command, "forward_status_all": forward_status_all_command,
@@ -4641,6 +4695,10 @@ def register_handlers(application: Application) -> None:
         application.add_handler(CommandHandler(name, callback))
     application.add_handler(
         MessageHandler(filters.TEXT & filters.Regex(r"(?i)^ربات$"), bot_keyword_handler),
+        group=0,
+    )
+    application.add_handler(
+        MessageHandler(filters.TEXT & ~filters.COMMAND, chat_ai_mention_handler),
         group=0,
     )
     application.add_handler(
