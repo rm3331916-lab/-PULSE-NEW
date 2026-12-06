@@ -124,7 +124,7 @@ def db() -> sqlite3.Connection:
 LOCK_PAGES = (
     (("link", "لینک"), ("forward", "فوروارد"), ("username", "یوزرنیم"), ("hashtag", "هشتگ")),
     (("persian", "فارسی"), ("english", "انگلیسی"), ("profanity", "فحش"), ("location", "موقعیت"), ("emoji", "ایموجی")),
-    (("text", "متن"), ("wallet", "کیف"), ("contact", "مخاطب"), ("photo", "عکس"), ("gif", "گیف"), ("media", "رسانه")),
+    (("text", "متن"), ("wallet", "کیف"), ("contact", "مخاطب"), ("photo", "عکس"), ("gif", "گیف")),
     (("video", "فیلم"), ("voice", "صدا"), ("music", "موزیک"), ("game", "بازی")),
     (("sticker", "استیکر"), ("file", "فایل"), ("inline", "اینلاین"), ("selfie", "سلفی")),
 )
@@ -564,11 +564,9 @@ def message_lock_matches(msg, text: str) -> list[str]:
         matches.append("inline")
     if getattr(msg, "video_note", None) is not None:
         matches.append("selfie")
-    # The broad media lock is an umbrella fallback for real media payloads.
-    # Specific locks above (photo/gif/video/voice/music/sticker/file/selfie)
-    # take priority; text and emoji alone must never match "media".
-    if message_media_types(msg):
-        matches.append("media")
+    # Do not treat every uploaded media item as prohibited content.
+    # Media is moderated only by an explicitly enabled type-specific lock,
+    # or by a separate content signal (for example, text/caption profanity).
     if re.search(r"[آ-ی]", text):
         matches.append("persian")
     if re.search(r"[A-Za-z]", text):
