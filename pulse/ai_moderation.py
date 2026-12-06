@@ -379,7 +379,9 @@ async def image_contains_profanity(bot, message, *, sexual_only: bool = False, s
         local_text = await asyncio.to_thread(_local_ocr_text, frame_images)
         ocr_ms = (time.perf_counter() - ocr_started) * 1000
         if spam_only:
-            # Check visible text extracted from the media itself.
+            # Detect OCR-visible spam on this very message; never wait for a
+            # repeat-burst threshold. Visual sexual-content moderation continues
+            # below when the moderation API is configured.
             from .spam_detection import text_spam_reason
             if text_spam_reason(local_text):
                 LOG.info(
@@ -389,10 +391,11 @@ async def image_contains_profanity(bot, message, *, sexual_only: bool = False, s
                     (time.perf_counter() - scan_started) * 1000,
                 )
                 return True
-            # A visual safety classification alone is not evidence of spam.
-            return False
+            # Without the provider, retain fail-open behavior after local OCR.
+            if not api_key:
+                return False
 
-        if not sexual_only and contains_profanity_text(local_text):
+        if not sexual_only and not spam_only and contains_profanity_text(local_text):
             LOG.info(
                 "Media scan timing type=%s bytes=%s frames=%s download_ms=%.1f decode_ms=%.1f ocr_ms=%.1f moderation_ms=0.0 total_ms=%.1f decision=ocr",
                 "tgs" if tgs_payload else ("video" if video_payload else "image"),
