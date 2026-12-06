@@ -50,7 +50,10 @@ class PanelNavigationTests(unittest.TestCase):
             callbacks(settings_keyboard()),
             ["panel:locks", "panel:group_locks", "panel:advanced_settings", "panel:home"],
         )
-        self.assertEqual(callbacks(settings_submenu_keyboard()), ["panel:settings"])
+        self.assertEqual(
+            callbacks(settings_submenu_keyboard()),
+            ["panel:force_join_settings", "panel:advanced_settings_last", "panel:settings"],
+        )
 
 
 if __name__ == "__main__":
