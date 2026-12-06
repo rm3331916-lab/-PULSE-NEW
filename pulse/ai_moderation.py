@@ -1,9 +1,9 @@
 """AI-assisted Telegram group moderation.
-
-OpenAI's dedicated moderation endpoint remains supported. OpenRouter can be
-used as an alternative for URL-risk classification through its
-OpenAI-compatible chat-completions API. Neither provider authenticates a
-user's identity or Telegram client.
+ 
+The dedicated OpenAI moderation endpoint checks message text. A separate,
+conservative text classifier is used only for URL-bearing messages to flag
+scams, phishing, malware and unsolicited promotion. Neither component
+authenticates a user's identity or Telegram client.
 """
 from __future__ import annotations
 
@@ -17,8 +17,6 @@ from typing import Optional
 LOG = logging.getLogger("PULSE_AI_MODERATION")
 _CLIENT = None
 _CLIENT_API_KEY = None
-_OPENROUTER_CLIENT = None
-_OPENROUTER_API_KEY = None
 
 ALLOWED_CATEGORIES = {
     "normal", "spam", "scam", "phishing", "malware",
@@ -35,11 +33,8 @@ class AIResult:
 
 
 def ai_moderation_configured() -> bool:
-    """Return whether an AI provider key is configured; never expose its value."""
-    return bool(
-        os.getenv("OPENAI_API_KEY", "").strip()
-        or os.getenv("OPENROUTER_API_KEY", "").strip()
-    )
+    """Return whether an API key is configured; never expose its value."""
+    return bool(os.getenv("OPENAI_API_KEY", "").strip())
 
 
 def parse_ai_result(raw: str) -> Optional[AIResult]:
@@ -72,21 +67,6 @@ def _get_client(api_key: str):
     return _CLIENT
 
 
-def _get_openrouter_client(api_key: str):
-    global _OPENROUTER_CLIENT, _OPENROUTER_API_KEY
-    if _OPENROUTER_CLIENT is None or _OPENROUTER_API_KEY != api_key:
-        from openai import AsyncOpenAI
-
-        _OPENROUTER_CLIENT = AsyncOpenAI(
-            api_key=api_key,
-            base_url="https://openrouter.ai/api/v1",
-            timeout=float(os.getenv("PULSE_AI_TIMEOUT_SECONDS", "12")),
-            max_retries=0,
-        )
-        _OPENROUTER_API_KEY = api_key
-    return _OPENROUTER_CLIENT
-
-
 def _moderation_result_to_ai(result) -> Optional[AIResult]:
     """Convert the dedicated moderation endpoint's flagged categories."""
     if not getattr(result, "flagged", False):
@@ -100,12 +80,12 @@ def _moderation_result_to_ai(result) -> Optional[AIResult]:
     mappings = (
         ("harassment_threatening", "threat"),
         ("hate_threatening", "harassment"),
-        ("hate", "harassment"),
         ("harassment", "harassment"),
+        ("hate", "harassment"),
         ("sexual_minors", "sexual_content"),
         ("sexual", "sexual_content"),
-        ("violence_graphic", "threat"),
         ("violence", "threat"),
+        ("violence_graphic", "threat"),
         ("illicit_violent", "other"),
         ("illicit", "other"),
     )
@@ -116,12 +96,12 @@ def _moderation_result_to_ai(result) -> Optional[AIResult]:
     return AIResult("other", 0.95, "Moderation model flagged message")
 
 
-async def _classify_suspicious_link(client, text: str, model: Optional[str] = None) -> Optional[AIResult]:
+async def _classify_suspicious_link(client, text: str) -> Optional[AIResult]:
     """Use a language model for URL-bearing text only, not every chat message."""
     if not URL_PATTERN.search(text):
         return None
     response = await client.chat.completions.create(
-        model=model or os.getenv("PULSE_AI_MODEL", "gpt-4o-mini"),
+        model=os.getenv("PULSE_AI_MODEL", "gpt-4o-mini"),
         temperature=0,
         max_tokens=120,
         response_format={"type": "json_object"},
@@ -149,43 +129,29 @@ async def _classify_suspicious_link(client, text: str, model: Optional[str] = No
 
 
 async def analyze_message(text: str) -> Optional[AIResult]:
-    """Run AI moderation when configured; local moderation remains the fallback.
+    """Run dedicated safety moderation, then URL-specific scam/spam analysis.
 
-    With OpenAI, the dedicated moderation endpoint checks message text and a
-    chat model additionally analyzes URL-bearing messages. With OpenRouter,
-    only URL-bearing messages are sent to a chat model, helping conserve the
-    free-model request allowance. Provider failures never stop Telegram polling.
+    Returns None when AI is not configured or the provider is unavailable;
+    deterministic moderation continues to work in that case.
     """
-    if not text or not text.strip():
+    api_key = os.getenv("OPENAI_API_KEY", "").strip()
+    if not api_key or not text or not text.strip():
         return None
-
-    openai_api_key = os.getenv("OPENAI_API_KEY", "").strip()
-    openrouter_api_key = os.getenv("OPENROUTER_API_KEY", "").strip()
 
     try:
-        if openai_api_key:
-            client = _get_client(openai_api_key)
-            response = await client.moderations.create(
-                model="omni-moderation-latest",
-                input=text[:3500],
-            )
-            results = getattr(response, "results", None) or []
-            if results:
-                moderation_result = _moderation_result_to_ai(results[0])
-                if moderation_result:
-                    return moderation_result
-            return await _classify_suspicious_link(client, text)
+        client = _get_client(api_key)
+        response = await client.moderations.create(
+            model="omni-moderation-latest",
+            input=text[:3500],
+        )
+        results = getattr(response, "results", None) or []
+        if results:
+            moderation_result = _moderation_result_to_ai(results[0])
+            if moderation_result:
+                return moderation_result
 
-        if openrouter_api_key and URL_PATTERN.search(text):
-            client = _get_openrouter_client(openrouter_api_key)
-            return await _classify_suspicious_link(
-                client,
-                text,
-                model=os.getenv("PULSE_AI_MODEL", "openrouter/free"),
-            )
-
-        return None
+        return await _classify_suspicious_link(client, text)
     except Exception as exc:
-        # Keep the Telegram update loop alive if an AI provider is unavailable.
+        # Keep the Telegram update loop alive if the AI provider is unavailable.
         LOG.warning("AI moderation unavailable; using local moderation only: %s", exc)
         return None
