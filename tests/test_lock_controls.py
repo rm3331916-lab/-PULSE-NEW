@@ -26,6 +26,7 @@ def fake_message(**overrides):
         "contact": None,
         "photo": None,
         "video": None,
+        "animation": None,
         "voice": None,
         "audio": None,
         "game": None,
@@ -134,6 +135,23 @@ class LockPanelTests(unittest.TestCase):
                     bot2_app.select_message_lock_action(matches, current),
                     ("username", action),
                 )
+
+    def test_umbrella_media_lock_does_not_block_normal_telegram_stickers_or_gifs(self):
+        cases = [
+            fake_message(sticker=object()),
+            fake_message(animation=object()),
+            fake_message(photo=[object()]),
+        ]
+        for message in cases:
+            with self.subTest(message=message):
+                matches = bot2_app.message_lock_matches(message, "")
+                # The umbrella media action is not a media-type match. Only the
+                # content scanner may act when lock_media_action is selected.
+                reason, action = bot2_app.select_message_lock_action(
+                    matches, {"lock_media_action": 1}
+                )
+                self.assertIsNone(reason)
+                self.assertEqual(action, 0)
 
     def test_sticker_lock_detects_static_and_animated_stickers_and_uses_selected_action(self):
         message = fake_message(sticker=object())
