@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Optional
 from zoneinfo import ZoneInfo
 
-from pulse.ai_moderation import analyze_message, ai_moderation_configured
+from pulse.ai_moderation import analyze_message, ai_moderation_configured, image_contains_profanity
 from pulse.spam_detection import text_spam_reason, media_signature
 from pulse.user_intelligence import (
     register_user_intelligence, member_report, suspicious_member_check,
@@ -4142,6 +4142,12 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
                         media_repeats.popleft()
                     if sum(1 for _, item in media_repeats if item == signature) >= 3:
                         reason, action = "media_repeat", int(s.get("anti_spam_action", 1) or 0)
+    # When the profanity lock is configured, optionally OCR still images and
+    # sampled GIF frames. A scan failure never causes a deletion.
+    if not reason and int(s.get("lock_profanity_action", 0) or 0):
+        if await image_contains_profanity(context.bot, msg):
+            reason = "profanity"
+            action = int(s.get("lock_profanity_action", 0) or 0)
     # AI evaluates message content and URLs only; it never identifies a person as a hacker.
     # The dedicated hacker lock acts only on high-confidence spam/scam/phishing/malware results.
     ai_result = None
