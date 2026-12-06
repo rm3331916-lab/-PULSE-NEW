@@ -88,6 +88,38 @@ class MediaSpamOcrTests(unittest.IsolatedAsyncioTestCase):
              patch("pulse.ai_moderation._local_ocr_text", return_value="Guaranteed crypto profit https://example.invalid"):
             self.assertTrue(await image_contains_profanity(FakeBot(), message, spam_only=True))
 
+    async def test_visual_sexual_media_is_detected_in_first_message_spam_path(self):
+        class FakeTelegramFile:
+            async def download_as_bytearray(self):
+                return bytearray(b"image-bytes")
+
+        class FakeBot:
+            async def get_file(self, file_id):
+                return FakeTelegramFile()
+
+        class FakeClient:
+            class moderations:
+                @staticmethod
+                async def create(**kwargs):
+                    self.assertion_input = kwargs
+                    result = SimpleNamespace(
+                        categories=SimpleNamespace(sexual=True),
+                        category_scores=SimpleNamespace(sexual=0.93),
+                    )
+                    return SimpleNamespace(results=[result])
+
+        message = SimpleNamespace(
+            caption="", photo=[SimpleNamespace(file_id="first-photo-id")],
+            animation=None, sticker=None, video=None, video_note=None, document=None,
+        )
+        frame = Image.new("RGB", (16, 16), "white")
+        fake_client = FakeClient()
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key", "PULSE_IMAGE_SEXUAL_THRESHOLD": "0.80"}), \\
+             patch("pulse.ai_moderation._decode_media_frames", return_value=[frame]), \\
+             patch("pulse.ai_moderation._local_ocr_text", return_value="ordinary image text"), \\
+             patch("pulse.ai_moderation._get_client", return_value=fake_client):
+            self.assertTrue(await image_contains_profanity(FakeBot(), message, spam_only=True))
+
     async def test_ordinary_text_inside_photo_is_not_spam(self):
         class FakeTelegramFile:
             async def download_as_bytearray(self):
