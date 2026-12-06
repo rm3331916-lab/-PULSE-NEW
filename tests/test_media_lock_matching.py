@@ -28,6 +28,18 @@ class MediaLockMatchingTests(unittest.TestCase):
         self.assertIn("emoji", matches)
         self.assertNotIn("media", matches)
 
+    def test_empty_optional_media_collections_do_not_match_media(self):
+        # An empty Telegram photo sequence is not an uploaded photo.
+        msg = message(text="سلام", photo=[])
+        self.assertNotIn("media", message_lock_matches(msg, msg.text))
+
+    def test_enabled_media_lock_does_not_select_for_plain_text_or_empty_photo(self):
+        settings = {"lock_media_action": 1}
+        for msg in (message(text="سلام"), message(text="سلام", photo=[])):
+            with self.subTest(msg=msg):
+                matches = message_lock_matches(msg, msg.text)
+                self.assertEqual(select_message_lock_action(matches, settings), (None, 0))
+
     def test_each_supported_media_payload_matches_umbrella_media(self):
         payloads = (
             ("photo", [object()]),
