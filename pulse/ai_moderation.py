@@ -167,9 +167,10 @@ def contains_profanity_text(text: str) -> bool:
 
 
 async def image_contains_profanity(bot, message) -> bool:
-    """OCR visible text in still images/GIF frames and match the local profanity list.
+    """OCR visible text in supported still images, GIF frames, and static stickers.
 
-    Optional: requires OPENAI_API_KEY and Pillow. Any provider/download/format
+    Optional: requires OPENAI_API_KEY and Pillow. Video-based animations are
+    sampled when ffmpeg support is available. Any provider/download/format
     failure is fail-open so ordinary media is never removed because scanning failed.
     """
     api_key = os.getenv("OPENAI_API_KEY", "").strip()
