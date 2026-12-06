@@ -193,7 +193,7 @@ class LockPanelTests(unittest.TestCase):
 
     def test_persian_username_aliases_resolve_to_english_command(self):
         self.assertEqual(bot2_app.resolve_text_alias("قفل یوزرنیم"), ("username_enable", []))
-        self.assertEqual(bot2_app.resolve_text_alias("قفل_یوزرنیم"), ("username", []))
+        self.assertEqual(bot2_app.resolve_text_alias("قفل_یوزرنیم"), ("username_enable", []))
 
     def test_username_lock_takes_priority_over_broader_matching_locks(self):
         matches = ["link", "username", "persian", "text"]
