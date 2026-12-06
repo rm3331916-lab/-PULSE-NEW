@@ -69,6 +69,25 @@ class MediaSpamOcrTests(unittest.IsolatedAsyncioTestCase):
              patch("pulse.ai_moderation._local_ocr_text", return_value="Guaranteed crypto profit https://example.invalid"):
             self.assertTrue(await image_contains_profanity(FakeBot(), message, spam_only=True))
 
+    async def test_spam_text_inside_gif_animation_is_detected(self):
+        class FakeTelegramFile:
+            async def download_as_bytearray(self):
+                return bytearray(b"animation-bytes")
+
+        class FakeBot:
+            async def get_file(self, file_id):
+                return FakeTelegramFile()
+
+        message = SimpleNamespace(
+            caption="", photo=None,
+            animation=SimpleNamespace(file_id="animation-id"),
+            sticker=None, video=None, video_note=None, document=None,
+        )
+        with patch.dict(os.environ, {"OPENAI_API_KEY": ""}), \
+             patch("pulse.ai_moderation._decode_media_frames", return_value=[object()]), \
+             patch("pulse.ai_moderation._local_ocr_text", return_value="Guaranteed crypto profit https://example.invalid"):
+            self.assertTrue(await image_contains_profanity(FakeBot(), message, spam_only=True))
+
     async def test_ordinary_text_inside_photo_is_not_spam(self):
         class FakeTelegramFile:
             async def download_as_bytearray(self):
