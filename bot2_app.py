@@ -136,9 +136,12 @@ LOCK_ACTIONS = {
     4: "سکوت",
 }
 LOCK_ACTION_FIELDS = {key: f"lock_{key}_action" for page in LOCK_PAGES for key, _ in page}
+# The umbrella media lock is a content scanner, not a blanket media-type lock.
+LOCK_ACTION_FIELDS["media"] = "lock_media_action"
 LOCK_ACTION_KEYS = {0: "off", 1: "delete", 2: "ban", 3: "warn", 4: "mute"}
 LOCK_ACTION_IDS = {value: key for key, value in LOCK_ACTION_KEYS.items()}
 LOCK_REASON_LABELS = {key: label for page in LOCK_PAGES for key, label in page}
+LOCK_REASON_LABELS["media"] = "رسانه"
 
 def lock_page_keyboard(page: int, current: dict) -> InlineKeyboardMarkup:
     page = max(1, min(5, int(page)))
@@ -148,6 +151,13 @@ def lock_page_keyboard(page: int, current: dict) -> InlineKeyboardMarkup:
         suffix = f" : {LOCK_ACTIONS[action]}" if action else ""
         title = f"{toggle(action)} قفل {label}{suffix}"
         rows.append([InlineKeyboardButton(fancy_button_label(title), callback_data=f"lock:choose:{key}:{page}")])
+    if page == 1:
+        media_action = int(current.get("lock_media_action", 0) or 0)
+        media_suffix = f" : {LOCK_ACTIONS[media_action]}" if media_action else ""
+        rows.append([InlineKeyboardButton(
+            fancy_button_label(f"{toggle(media_action)} قفل رسانه{media_suffix}"),
+            callback_data="lock:choose:media:1",
+        )])
     navigation = []
     previous = "panel:settings" if page == 1 else f"lock:page:{page - 1}"
     navigation.append(InlineKeyboardButton(fancy_button_label("صفحه قبل"), callback_data=previous))
