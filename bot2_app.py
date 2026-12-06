@@ -681,6 +681,11 @@ def init_db() -> None:
                     c.execute(f"ALTER TABLE group_settings ADD COLUMN {field} {sql_type} NOT NULL DEFAULT {default}")
             except sqlite3.OperationalError:
                 pass
+        for field, default in (("anti_spam_action", 1),):
+            try:
+                c.execute(f"ALTER TABLE group_settings ADD COLUMN {field} INTEGER NOT NULL DEFAULT {default}")
+            except sqlite3.OperationalError:
+                pass
         for field, default in (("hacker_lock_enabled", 0), ("hacker_lock_action", 0)):
             try:
                 c.execute(f"ALTER TABLE group_settings ADD COLUMN {field} INTEGER NOT NULL DEFAULT {default}")
@@ -1007,6 +1012,24 @@ def hacker_lock_keyboard(s: dict) -> InlineKeyboardMarkup:
     rows.append([InlineKeyboardButton(fancy_button_label("بازگشت به قفل هوشمند"), callback_data="panel:group_locks")])
     return InlineKeyboardMarkup(rows)
 
+SPAM_ACTIONS = (
+    ("delete", 1, "حالت حذف"),
+    ("mute", 4, "حالت سکوت"),
+    ("warn", 3, "حالت اخطار"),
+    ("ban", 2, "حالت مسدود"),
+    ("off", 0, "حالت غیرفعال"),
+)
+
+def spam_action_keyboard(s: dict) -> InlineKeyboardMarkup:
+    selected = int(s.get("anti_spam_action", 1) or 0)
+    enabled = int(s.get("anti_spam", 1) or 0)
+    rows = [[InlineKeyboardButton(fancy_button_label(f"{toggle(enabled)} اسپم هوشمند"), callback_data="toggle:anti_spam:group_locks")]]
+    for key, action, label in SPAM_ACTIONS:
+        mark = "★" if selected == action else "☆"
+        rows.append([InlineKeyboardButton(fancy_button_label(f"{mark} {label}"), callback_data=f"spam:mode:{key}")])
+    rows.append([InlineKeyboardButton(fancy_button_label("بازگشت به تنظیمات هوشمند"), callback_data="panel:group_locks")])
+    return InlineKeyboardMarkup(rows)
+
 def settings_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [InlineKeyboardButton(fancy_button_label(label), callback_data=callback)]
@@ -1018,7 +1041,7 @@ def settings_submenu_keyboard(section: str = "advanced_settings", s: dict | None
     s = s or {}
     if section == "group_locks":
         rows.append([InlineKeyboardButton(fancy_button_label("قفل هکر"), callback_data="hackerlock:open")])
-        rows.append([InlineKeyboardButton(fancy_button_label(f"{toggle(int(s.get('anti_spam', 1)))} اسپم هوشمند"), callback_data="toggle:anti_spam:group_locks")])
+        rows.append([InlineKeyboardButton(fancy_button_label("اسپم هوشمند | انتخاب حالت"), callback_data="spam:open")])
         rows.append([InlineKeyboardButton(fancy_button_label(f"{toggle(int(s.get('anti_flood', 1)))} سیل هوشمند"), callback_data="toggle:anti_flood:group_locks")])
     if section == "advanced_settings":
         rows.append([InlineKeyboardButton(fancy_button_label("تنظیم محتوا پیشرفته"), callback_data="panel:force_join_settings")])
@@ -2478,6 +2501,9 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
         }
         text = panel_header(titles[section], update, hints[section])
         markup = advanced_settings_page2_keyboard(s) if section == "advanced_settings_last" else settings_submenu_keyboard(section, s)
+    elif section == "spam_settings":
+        text = panel_header("اسپم هوشمند", update, "برای پیام‌های تبلیغاتی، تکراری و رسانه‌های تکراری، نوع برخورد را انتخاب کن.")
+        markup = spam_action_keyboard(s)
     elif section == "hacker_lock":
         enabled = int(s.get("hacker_lock_enabled", 0) or 0)
         action = int(s.get("hacker_lock_action", 0) or 0)
@@ -2666,6 +2692,46 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         if required_feature and not await bot_feature_allowed(chat.id, q.from_user.id, required_feature, context.bot):
             await q.answer("مالک گروه دسترسی این بخش را برایت فعال نکرده است.", show_alert=True)
             return
+    if data.startswith("spam:"):
+        if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+            await q.answer("این تنظیم فقط داخل گروه قابل استفاده است.", show_alert=True)
+            return
+        try:
+            member = await context.bot.get_chat_member(chat.id, q.from_user.id)
+        except TelegramError:
+            await q.answer("بررسی دسترسی شما ممکن نشد.", show_alert=True)
+            return
+        if member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator") and not is_owner(q.from_user.id):
+            await q.answer("فقط مدیران گروه می‌توانند حالت اسپم را تغییر دهند.", show_alert=True)
+            return
+        parts = data.split(":")
+        if len(parts) == 2 and parts[1] == "open":
+            await show_panel(Update(update.update_id, callback_query=q), context, "spam_settings")
+            return
+        if len(parts) == 3 and parts[1] == "mode":
+            action_map = {key: action for key, action, _ in SPAM_ACTIONS}
+            if parts[2] not in action_map:
+                await q.answer("حالت انتخاب‌شده معتبر نیست.", show_alert=True)
+                return
+            action = action_map[parts[2]]
+            if action in (1, 2, 4):
+                try:
+                    bot_member = await context.bot.get_chat_member(chat.id, context.bot.id)
+                except TelegramError:
+                    await q.answer("دسترسی ربات بررسی نشد.", show_alert=True)
+                    return
+                required = "can_delete_messages" if action == 1 else "can_restrict_members"
+                if bot_member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator") or not getattr(bot_member, required, False):
+                    await q.answer("برای این حالت، ربات باید مدیر و دارای دسترسی لازم باشد.", show_alert=True)
+                    return
+            with db() as c:
+                c.execute("UPDATE group_settings SET anti_spam_action=?,updated_at=CURRENT_TIMESTAMP WHERE chat_id=?", (action, chat.id))
+                c.commit()
+        else:
+            await q.answer("گزینه اسپم نامعتبر است.", show_alert=True)
+            return
+        await show_panel(Update(update.update_id, callback_query=q), context, "spam_settings")
+        return
     if data.startswith("hackerlock:"):
         if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
             await q.answer("این تنظیم فقط داخل گروه قابل استفاده است.", show_alert=True)
@@ -4036,7 +4102,7 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
     if not reason and s.get("anti_spam",1):
         # Layer 1: local text/caption signals; no network call or media download.
         if text_spam_reason(text):
-            reason, action = "spam", 1
+            reason, action = "spam", int(s.get("anti_spam_action", 1) or 0)
         else:
             # Layer 2: repeated identical text from the same sender.
             repeats = REPEAT_ACTIVITY[key]
@@ -4044,7 +4110,7 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
                 repeats.append(re.sub(r"\s+"," ",text.casefold())[:180])
                 while len(repeats)>4: repeats.popleft()
                 if len(repeats)>=4 and len(set(repeats))==1:
-                    reason, action = "repeat", 1
+                    reason, action = "repeat", int(s.get("anti_spam_action", 1) or 0)
             # Layer 3: repeated identical sticker/GIF/photo/video/file/audio.
             # Telegram's file_unique_id is checked locally; nothing is downloaded.
             if not reason:
@@ -4055,7 +4121,7 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
                     while media_repeats and now - media_repeats[0][0] > 30.0:
                         media_repeats.popleft()
                     if sum(1 for _, item in media_repeats if item == signature) >= 3:
-                        reason, action = "media_repeat", 1
+                        reason, action = "media_repeat", int(s.get("anti_spam_action", 1) or 0)
     # AI evaluates message content and URLs only; it never identifies a person as a hacker.
     # The dedicated hacker lock acts only on high-confidence spam/scam/phishing/malware results.
     ai_result = None
@@ -4099,7 +4165,7 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
                 try: await msg.reply_text(row["response"])
                 except TelegramError: pass
         return
-    if action == 1 or reason in ("flood", "spam", "repeat", "media_repeat"):
+    if action == 1:
         try:
             await msg.delete()
             with db() as c:
@@ -4108,7 +4174,7 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
             LOG.warning("Could not delete message for %s in %s: %s", reason, chat.id, exc)
         # A lock configured as "delete message" must do nothing else:
         # no group notice, warning, mute, ban, or follow-up Telegram request.
-        if action == 1 and reason not in ("flood", "spam", "repeat", "media_repeat"):
+        if action == 1:
             return
     try:
         if action == 2:
