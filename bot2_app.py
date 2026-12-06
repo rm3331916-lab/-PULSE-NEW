@@ -533,10 +533,13 @@ def message_lock_matches(msg, text: str) -> list[str]:
         matches.append("inline")
     if getattr(msg, "video_note", None) is not None:
         matches.append("selfie")
-    # The broad "media" lock is intentionally limited to actual images and GIFs.
-    # It must never match ordinary text, Telegram emoji/stickers, video, audio,
-    # Media matching is temporarily disabled for testing.
-    # Photos and GIFs are intentionally not added to the media lock.
+    # The broad "media" lock matches GIF animations only for this test.
+    # Still photos and ordinary text are intentionally excluded.
+    if animation is not None or (
+        document is not None
+        and (getattr(document, "mime_type", "") or "").lower() == "image/gif"
+    ):
+        matches.append("media")
     if re.search(r"[آ-ی]", text):
         matches.append("persian")
     if re.search(r"[A-Za-z]", text):
