@@ -56,6 +56,17 @@ except Exception:
     STATS_TIMEZONE = timezone.utc
 WEEKDAY_FA = ["دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشنبه", "جمعه", "شنبه", "یکشنبه"]
 
+def repeated_burst_message_ids(entries, *, text: str = "", signature: str | None = None) -> list[int]:
+    """Return IDs for a confirmed 3-message repeat of the same text or media."""
+    if bool(text) == bool(signature):
+        return []
+    if text:
+        matches = [entry[3] for entry in entries if entry[1] == text]
+    else:
+        matches = [entry[3] for entry in entries if entry[2] == signature]
+    return matches if len(matches) >= 3 else []
+
+
 # Plain Persian text aliases are supported in groups alongside the existing /commands.
 PERSIAN_COMMAND_ALIASES = {
     "شروع": "start", "راهنما": "help", "هوش مصنوعی": "ask_ai", "پنل": "panel", "پنل لینک": "link_panel", "لینک": "link_panel", "نصب": "install", "لقب ربات": "nickname",
@@ -4208,9 +4219,9 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
             if normalized_text:
                 repeats.append(normalized_text)
                 while len(repeats)>4: repeats.popleft()
-                if len(repeats)>=3 and len(set(list(repeats)[-3:]))==1:
+                delete_message_ids = repeated_burst_message_ids(spam_activity, text=normalized_text)
+                if delete_message_ids:
                     reason, action = "repeat", int(s.get("anti_spam_action", 1) or 0)
-                    delete_message_ids = [item[3] for item in spam_activity if item[1] == normalized_text]
             # Layer 3: repeated identical sticker/GIF/photo/video/file/audio.
             # Telegram's file_unique_id is checked locally; nothing is downloaded.
             if not reason:
@@ -4220,9 +4231,9 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
                     media_repeats.append((now, signature))
                     while media_repeats and now - media_repeats[0][0] > 30.0:
                         media_repeats.popleft()
-                    if sum(1 for _, item in media_repeats if item == signature) >= 3:
+                    delete_message_ids = repeated_burst_message_ids(spam_activity, signature=signature)
+                    if delete_message_ids:
                         reason, action = "media_repeat", int(s.get("anti_spam_action", 1) or 0)
-                        delete_message_ids = [item[3] for item in spam_activity if item[2] == signature]
     # The umbrella media lock is content-based: it scans supported image/GIF/
     # sticker payloads for visible profanity, but never blocks media by type.
     # The separate profanity lock keeps its existing behavior. Scan failures
