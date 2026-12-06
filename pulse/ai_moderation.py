@@ -293,11 +293,12 @@ def _image_moderation_flagged(result, threshold: float = 0.80) -> bool:
     return score >= threshold
 
 
-async def image_contains_profanity(bot, message, *, sexual_only: bool = False) -> bool:
-    """Scan image, GIF, video-sticker and TGS frames for text and sexual content.
+async def image_contains_profanity(bot, message, *, sexual_only: bool = False, spam_only: bool = False) -> bool:
+    """Scan supported media for profanity, spam text, or visual safety signals.
 
-    Local OCR works without an API key. Visual moderation uses the multimodal
-    moderation endpoint when OPENAI_API_KEY is configured. Failures are fail-open.
+    spam_only runs local OCR and applies conservative spam-text rules to text
+    embedded in images, GIFs, videos, and stickers. It does not treat a harmless
+    media type or a visual safety category as spam. OCR works without an API key.
     """
     api_key = os.getenv("OPENAI_API_KEY", "").strip()
     # The persistent sticker blocklist must be based only on visual sexual
@@ -306,7 +307,7 @@ async def image_contains_profanity(bot, message, *, sexual_only: bool = False) -
     if sexual_only and not api_key:
         return False
     caption = getattr(message, "caption", None) or ""
-    if not sexual_only and contains_profanity_text(caption):
+    if not sexual_only and not spam_only and contains_profanity_text(caption):
         return True
 
     file_id = None
@@ -377,6 +378,20 @@ async def image_contains_profanity(bot, message, *, sexual_only: bool = False) -
         ocr_started = time.perf_counter()
         local_text = await asyncio.to_thread(_local_ocr_text, frame_images)
         ocr_ms = (time.perf_counter() - ocr_started) * 1000
+        if spam_only:
+            # Check visible text extracted from the media itself.
+            from .spam_detection import text_spam_reason
+            if text_spam_reason(local_text):
+                LOG.info(
+                    "Media spam scan type=%s bytes=%s frames=%s download_ms=%.1f decode_ms=%.1f ocr_ms=%.1f total_ms=%.1f decision=ocr_spam",
+                    "tgs" if tgs_payload else ("video" if video_payload else "image"),
+                    len(raw), len(frame_images), download_ms, decode_ms, ocr_ms,
+                    (time.perf_counter() - scan_started) * 1000,
+                )
+                return True
+            # A visual safety classification alone is not evidence of spam.
+            return False
+
         if not sexual_only and contains_profanity_text(local_text):
             LOG.info(
                 "Media scan timing type=%s bytes=%s frames=%s download_ms=%.1f decode_ms=%.1f ocr_ms=%.1f moderation_ms=0.0 total_ms=%.1f decision=ocr",
