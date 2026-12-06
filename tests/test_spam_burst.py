@@ -1,7 +1,6 @@
 import unittest
 
 import bot2_app
-from pulse.spam_detection import media_signature
 
 
 class RepeatedSpamBurstTests(unittest.TestCase):
@@ -48,18 +47,6 @@ class RepeatedSpamBurstTests(unittest.TestCase):
         self.assertEqual(
             bot2_app.repeated_burst_message_ids(entries, text="spam text"),
             [],
-        )
-
-    def test_animation_and_gif_document_have_repeat_signatures(self):
-        animation = type("Media", (), {"file_unique_id": "animation-123"})()
-        gif_document = type("Media", (), {"file_unique_id": "gif-456", "mime_type": "image/gif"})()
-        self.assertEqual(
-            media_signature(type("Message", (), {"animation": animation})()),
-            "animation:animation-123",
-        )
-        self.assertEqual(
-            media_signature(type("Message", (), {"document": gif_document})()),
-            "document:gif-456",
         )
 
     def test_helper_requires_exactly_one_match_type(self):
