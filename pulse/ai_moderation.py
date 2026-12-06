@@ -7,6 +7,7 @@ authenticates a user's identity or Telegram client.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -216,6 +217,47 @@ def _local_ocr_text(images) -> str:
         return ""
 
 
+def _decode_media_frames(raw: bytes, video_payload: bool):
+    """Decode a small representative frame set without blocking the event loop."""
+    from PIL import Image
+    import io
+    import tempfile
+
+    frame_images = []
+    if video_payload:
+        # Telegram GIF-style animations and video stickers are commonly MP4.
+        import imageio_ffmpeg
+        with tempfile.NamedTemporaryFile(suffix=".mp4") as media_file:
+            media_file.write(raw)
+            media_file.flush()
+            reader = imageio_ffmpeg.read_frames(
+                media_file.name,
+                pix_fmt="rgb24",
+                output_params=["-vf", "fps=0.5,scale=1280:-1"],
+            )
+            try:
+                metadata = next(reader)
+                width, height = metadata["size"]
+                for frame_bytes in reader:
+                    frame = Image.frombytes("RGB", (width, height), frame_bytes)
+                    frame.thumbnail((1280, 1280))
+                    frame_images.append(frame)
+                    if len(frame_images) >= 3:
+                        break
+            finally:
+                reader.close()
+    else:
+        with Image.open(io.BytesIO(raw)) as source:
+            frame_total = int(getattr(source, "n_frames", 1) or 1)
+            indexes = sorted({0, frame_total // 2, frame_total - 1}) if frame_total > 1 else [0]
+            for index in indexes[:3]:
+                source.seek(index)
+                frame = source.convert("RGB")
+                frame.thumbnail((1280, 1280))
+                frame_images.append(frame.copy())
+    return frame_images
+
+
 async def image_contains_profanity(bot, message) -> bool:
     """Conservatively scan visible text in still images, GIF frames and stickers.
 
@@ -254,53 +296,35 @@ async def image_contains_profanity(bot, message) -> bool:
         return False
 
     try:
-        from PIL import Image
         import io
         import base64
-        import tempfile
+        import time
 
+        scan_started = time.perf_counter()
         telegram_file = await bot.get_file(file_id)
         raw = bytes(await telegram_file.download_as_bytearray())
         if not raw or len(raw) > 8 * 1024 * 1024:
             return False
 
-        frame_images = []
-        vision_frames = []
-        if video_payload:
-            # Telegram GIF-style animations and video stickers are commonly MP4.
-            import imageio_ffmpeg
-            with tempfile.NamedTemporaryFile(suffix=".mp4") as media_file:
-                media_file.write(raw)
-                media_file.flush()
-                reader = imageio_ffmpeg.read_frames(
-                    media_file.name,
-                    pix_fmt="rgb24",
-                    output_params=["-vf", "fps=0.5,scale=1280:-1"],
-                )
-                metadata = next(reader)
-                width, height = metadata["size"]
-                for frame_bytes in reader:
-                    frame = Image.frombytes("RGB", (width, height), frame_bytes)
-                    frame.thumbnail((1280, 1280))
-                    frame_images.append(frame)
-                    if len(frame_images) >= 3:
-                        break
-                reader.close()
-        else:
-            with Image.open(io.BytesIO(raw)) as source:
-                frame_total = int(getattr(source, "n_frames", 1) or 1)
-                indexes = sorted({0, frame_total // 2, frame_total - 1}) if frame_total > 1 else [0]
-                for index in indexes[:3]:
-                    source.seek(index)
-                    frame = source.convert("RGB")
-                    frame.thumbnail((1280, 1280))
-                    frame_images.append(frame.copy())
-
+        # FFmpeg/Pillow decoding and Tesseract OCR are CPU-bound. Run them in
+        # worker threads so one animated media scan cannot stall Telegram polling
+        # or delay moderation of other incoming messages.
+        decode_started = time.perf_counter()
+        frame_images = await asyncio.to_thread(_decode_media_frames, raw, video_payload)
+        decode_ms = (time.perf_counter() - decode_started) * 1000
         if not frame_images:
             return False
 
-        # The local OCR path is the default and does not require a network/API key.
-        local_text = _local_ocr_text(frame_images)
+        ocr_started = time.perf_counter()
+        local_text = await asyncio.to_thread(_local_ocr_text, frame_images)
+        ocr_ms = (time.perf_counter() - ocr_started) * 1000
+        LOG.info(
+            "Media scan timing type=%s bytes=%s frames=%s decode_ms=%.1f ocr_ms=%.1f total_ms=%.1f",
+            "video" if video_payload else "image",
+            len(raw), len(frame_images), decode_ms, ocr_ms,
+            (time.perf_counter() - scan_started) * 1000,
+        )
+        vision_frames = []
         if contains_profanity_text(local_text):
             return True
 
