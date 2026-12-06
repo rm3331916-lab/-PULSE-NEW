@@ -392,8 +392,12 @@ async def enforce_force_join(msg, chat, user, context: ContextTypes.DEFAULT_TYPE
             if member.status not in (ChatMemberStatus.LEFT, ChatMemberStatus.BANNED):
                 continue
         except TelegramError as exc:
-            LOG.warning("Force-join membership check failed chat=%s channel=%s user=%s: %s",
+            # Fail open when Telegram cannot verify channel membership.
+            # An API/permission error is not proof that the sender is outside
+            # the channel; deleting every message here can silence the whole group.
+            LOG.warning("Force-join membership check failed chat=%s channel=%s user=%s; message left untouched: %s",
                         chat.id, entry["channel_id"], user.id, exc)
+            continue
         try:
             await msg.delete()
         except TelegramError as exc:
@@ -748,9 +752,9 @@ def init_db() -> None:
             c.execute("UPDATE group_settings SET bot_status_limited_enabled=CASE WHEN bot_status_mode=1 THEN 1 ELSE 0 END, bot_status_blocked_enabled=CASE WHEN bot_status_mode=2 THEN 1 ELSE 0 END")
             c.execute("UPDATE group_settings SET forward_channel_enabled=CASE WHEN forward_status_mode=1 THEN 1 ELSE 0 END, forward_user_enabled=CASE WHEN forward_status_mode=2 THEN 1 ELSE 0 END, forward_all_enabled=CASE WHEN forward_status_mode=3 THEN 1 ELSE 0 END")
         for field in LOCK_ACTION_FIELDS.values():
-            # New groups default to deleting links and usernames; existing saved
-            # values (including an intentional "off") must survive restarts.
-            default = 1 if field in ("lock_link_action", "lock_username_action") else 0
+            # All content locks start disabled. Administrators opt in explicitly;
+            # existing saved values (including intentional settings) survive restarts.
+            default = 0
             try:
                 c.execute(f"ALTER TABLE group_settings ADD COLUMN {field} INTEGER NOT NULL DEFAULT {default}")
             except sqlite3.OperationalError:
@@ -764,7 +768,7 @@ def init_db() -> None:
 def ensure_group(chat_id: int, title: str = "") -> None:
     with db() as c:
         c.execute(
-            "INSERT INTO group_settings(chat_id,title,lock_links,lock_username_action) VALUES(?,?,1,1) "
+            "INSERT INTO group_settings(chat_id,title,lock_links,lock_username_action) VALUES(?,?,0,0) "
             "ON CONFLICT(chat_id) DO UPDATE SET title=excluded.title",
             (chat_id, title),
         )
