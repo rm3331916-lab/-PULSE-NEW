@@ -217,14 +217,35 @@ def _local_ocr_text(images) -> str:
         return ""
 
 
-def _decode_media_frames(raw: bytes, video_payload: bool):
-    """Decode a small representative frame set without blocking the event loop."""
+def _sample_frame_indexes(total_frames: int, limit: int = 5) -> list[int]:
+    """Choose evenly spaced frames, including the beginning and end."""
+    total_frames = max(1, int(total_frames))
+    if total_frames <= limit:
+        return list(range(total_frames))
+    return sorted({round(i * (total_frames - 1) / (limit - 1)) for i in range(limit)})
+
+
+def _decode_media_frames(raw: bytes, video_payload: bool, tgs_payload: bool = False):
+    """Decode representative GIF/video/TGS frames outside the event loop."""
     from PIL import Image
     import io
     import tempfile
 
     frame_images = []
-    if video_payload:
+    if tgs_payload:
+        # Telegram animated stickers are gzipped Lottie JSON; rlottie renders
+        # the vector animation directly, avoiding a lossy conversion pipeline.
+        from rlottie_python import LottieAnimation
+        with tempfile.NamedTemporaryFile(suffix=".tgs") as media_file:
+            media_file.write(raw)
+            media_file.flush()
+            with LottieAnimation.from_tgs(media_file.name) as animation:
+                total = animation.lottie_animation_get_totalframe()
+                for index in _sample_frame_indexes(total, limit=5):
+                    frame = animation.render_pillow_frame(frame_num=index).convert("RGB")
+                    frame.thumbnail((512, 512))
+                    frame_images.append(frame.copy())
+    elif video_payload:
         # Telegram GIF-style animations and video stickers are commonly MP4.
         import imageio_ffmpeg
         with tempfile.NamedTemporaryFile(suffix=".mp4") as media_file:
@@ -233,29 +254,43 @@ def _decode_media_frames(raw: bytes, video_payload: bool):
             reader = imageio_ffmpeg.read_frames(
                 media_file.name,
                 pix_fmt="rgb24",
-                output_params=["-vf", "fps=0.5,scale=1280:-1"],
+                output_params=["-vf", "fps=1,scale=960:-1"],
             )
             try:
                 metadata = next(reader)
                 width, height = metadata["size"]
                 for frame_bytes in reader:
                     frame = Image.frombytes("RGB", (width, height), frame_bytes)
-                    frame.thumbnail((1280, 1280))
+                    frame.thumbnail((960, 960))
                     frame_images.append(frame)
-                    if len(frame_images) >= 3:
+                    if len(frame_images) >= 5:
                         break
             finally:
                 reader.close()
     else:
         with Image.open(io.BytesIO(raw)) as source:
             frame_total = int(getattr(source, "n_frames", 1) or 1)
-            indexes = sorted({0, frame_total // 2, frame_total - 1}) if frame_total > 1 else [0]
-            for index in indexes[:3]:
+            for index in _sample_frame_indexes(frame_total, limit=5):
                 source.seek(index)
                 frame = source.convert("RGB")
-                frame.thumbnail((1280, 1280))
+                frame.thumbnail((960, 960))
                 frame_images.append(frame.copy())
     return frame_images
+
+
+def _image_moderation_flagged(result, threshold: float = 0.80) -> bool:
+    """Flag only clearly sexual image content; ignore text-only categories."""
+    categories = getattr(result, "categories", None)
+    scores = getattr(result, "category_scores", None)
+    if categories is None or scores is None:
+        return False
+    if not bool(getattr(categories, "sexual", False)):
+        return False
+    try:
+        score = float(getattr(scores, "sexual", 0.0) or 0.0)
+    except (TypeError, ValueError):
+        return False
+    return score >= threshold
 
 
 async def image_contains_profanity(bot, message) -> bool:
@@ -273,6 +308,7 @@ async def image_contains_profanity(bot, message) -> bool:
 
     file_id = None
     video_payload = False
+    tgs_payload = False
     media = getattr(message, "photo", None)
     if media:
         file_id = media[-1].file_id if media else None
@@ -284,7 +320,9 @@ async def image_contains_profanity(bot, message) -> bool:
         if sticker:
             if getattr(sticker, "is_video", False):
                 file_id, video_payload = sticker.file_id, True
-            elif not getattr(sticker, "is_animated", False):
+            elif getattr(sticker, "is_animated", False):
+                file_id, tgs_payload = sticker.file_id, True
+            else:
                 file_id = sticker.file_id
     if not file_id:
         document = getattr(message, "document", None)
@@ -310,7 +348,7 @@ async def image_contains_profanity(bot, message) -> bool:
         # worker threads so one animated media scan cannot stall Telegram polling
         # or delay moderation of other incoming messages.
         decode_started = time.perf_counter()
-        frame_images = await asyncio.to_thread(_decode_media_frames, raw, video_payload)
+        frame_images = await asyncio.to_thread(_decode_media_frames, raw, video_payload, tgs_payload)
         decode_ms = (time.perf_counter() - decode_started) * 1000
         if not frame_images:
             return False
@@ -320,48 +358,41 @@ async def image_contains_profanity(bot, message) -> bool:
         ocr_ms = (time.perf_counter() - ocr_started) * 1000
         LOG.info(
             "Media scan timing type=%s bytes=%s frames=%s decode_ms=%.1f ocr_ms=%.1f total_ms=%.1f",
-            "video" if video_payload else "image",
+            "tgs" if tgs_payload else ("video" if video_payload else "image"),
             len(raw), len(frame_images), decode_ms, ocr_ms,
             (time.perf_counter() - scan_started) * 1000,
         )
-        vision_frames = []
         if contains_profanity_text(local_text):
             return True
 
-        # Optional hosted vision transcription is retained for installations
-        # that already configure an API key; it is never required for startup.
+        # The moderation endpoint accepts image inputs directly. It returns
+        # category scores without a separate generative vision call.
+        # If no key is configured, preserve the existing offline OCR behavior.
         if not api_key:
             return False
+        image_inputs = []
         for frame in frame_images:
             buffer = io.BytesIO()
-            frame.save(buffer, format="JPEG", quality=82)
+            frame.save(buffer, format="JPEG", quality=78, optimize=True)
             encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
-            vision_frames.append({
+            image_inputs.append({
                 "type": "image_url",
-                "image_url": {"url": "data:image/jpeg;base64," + encoded, "detail": "high"},
+                "image_url": {"url": "data:image/jpeg;base64," + encoded},
             })
         client = _get_client(api_key)
-        response = await client.chat.completions.create(
-            model=os.getenv("PULSE_VISION_MODEL", "gpt-4o-mini"),
-            temperature=0,
-            max_tokens=250,
-            messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "Transcribe only text that is visibly written in the supplied image(s). "
-                        "Do not infer, translate, or invent text. Return only the visible text, "
-                        "or an empty response if no readable text is present."
-                    ),
-                },
-                {"role": "user", "content": [
-                    {"type": "text", "text": "Read visible written text in these image frames."},
-                    *vision_frames,
-                ]},
-            ],
+        moderation_response = await client.moderations.create(
+            model="omni-moderation-latest",
+            input=image_inputs,
         )
-        visible_text = response.choices[0].message.content or ""
-        return contains_profanity_text(visible_text)
+        results = getattr(moderation_response, "results", None) or []
+        threshold = float(os.getenv("PULSE_IMAGE_SEXUAL_THRESHOLD", "0.80"))
+        flagged = any(_image_moderation_flagged(item, threshold) for item in results)
+        LOG.info(
+            "Image moderation timing type=%s frames=%s flagged=%s threshold=%.2f",
+            "tgs" if tgs_payload else ("video" if video_payload else "image"),
+            len(frame_images), flagged, threshold,
+        )
+        return flagged
     except Exception as exc:
         LOG.warning("Media text scan unavailable; keeping media unchanged: %s", exc)
         return False
