@@ -2,6 +2,12 @@
   "$schema": "https://schema.railpack.com",
   "provider": "python",
   "deploy": {
-    "startCommand": "python bot.py"
+    "startCommand": "python bot.py",
+    "aptPackages": [
+      "...",
+      "tesseract-ocr",
+      "tesseract-ocr-fas",
+      "tesseract-ocr-eng"
+    ]
   }
 }
