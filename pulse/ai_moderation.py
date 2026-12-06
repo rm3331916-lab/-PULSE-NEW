@@ -177,49 +177,81 @@ async def image_contains_profanity(bot, message) -> bool:
         return False
 
     file_id = None
+    video_payload = False
     media = getattr(message, "photo", None)
     if media:
         file_id = media[-1].file_id if media else None
+    animation = getattr(message, "animation", None)
+    if not file_id and animation:
+        file_id, video_payload = animation.file_id, True
     if not file_id:
         sticker = getattr(message, "sticker", None)
-        if sticker and not getattr(sticker, "is_animated", False) and not getattr(sticker, "is_video", False):
-            file_id = sticker.file_id
+        if sticker:
+            if getattr(sticker, "is_video", False):
+                file_id, video_payload = sticker.file_id, True
+            elif not getattr(sticker, "is_animated", False):
+                file_id = sticker.file_id
     if not file_id:
         document = getattr(message, "document", None)
         if document and (getattr(document, "mime_type", "") or "").lower() in {
             "image/gif", "image/webp", "image/png", "image/jpeg"
         }:
             file_id = document.file_id
-    # Telegram's Animation payload is usually MP4; don't pretend it is a GIF.
-    # Animated WebM/TGS stickers are also skipped until a safe frame extractor exists.
     if not file_id:
         return False
 
     try:
-        from PIL import Image, ImageSequence
+        from PIL import Image
         import io
         import base64
+        import tempfile
 
         telegram_file = await bot.get_file(file_id)
         raw = bytes(await telegram_file.download_as_bytearray())
         if not raw or len(raw) > 8 * 1024 * 1024:
             return False
 
-        with Image.open(io.BytesIO(raw)) as source:
-            frames = []
-            frame_total = int(getattr(source, "n_frames", 1) or 1)
-            indexes = sorted({0, frame_total // 2, frame_total - 1}) if frame_total > 1 else [0]
-            for index in indexes[:3]:
-                source.seek(index)
-                frame = source.convert("RGB")
-                frame.thumbnail((1280, 1280))
-                buffer = io.BytesIO()
-                frame.save(buffer, format="JPEG", quality=82)
-                encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
-                frames.append({
-                    "type": "image_url",
-                    "image_url": {"url": "data:image/jpeg;base64," + encoded, "detail": "high"},
-                })
+        frames = []
+        if video_payload:
+            # Telegram normally sends GIF animations as MP4; sample up to three frames.
+            import imageio_ffmpeg
+            with tempfile.NamedTemporaryFile(suffix=".mp4") as media_file:
+                media_file.write(raw)
+                media_file.flush()
+                reader = imageio_ffmpeg.read_frames(
+                    media_file.name,
+                    pix_fmt="rgb24",
+                    output_params=["-vf", "fps=0.5,scale=1280:-1"],
+                )
+                metadata = next(reader)
+                width, height = metadata["size"]
+                for frame_bytes in reader:
+                    frame = Image.frombytes("RGB", (width, height), frame_bytes)
+                    buffer = io.BytesIO()
+                    frame.save(buffer, format="JPEG", quality=82)
+                    encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
+                    frames.append({
+                        "type": "image_url",
+                        "image_url": {"url": "data:image/jpeg;base64," + encoded, "detail": "high"},
+                    })
+                    if len(frames) >= 3:
+                        break
+                reader.close()
+        else:
+            with Image.open(io.BytesIO(raw)) as source:
+                frame_total = int(getattr(source, "n_frames", 1) or 1)
+                indexes = sorted({0, frame_total // 2, frame_total - 1}) if frame_total > 1 else [0]
+                for index in indexes[:3]:
+                    source.seek(index)
+                    frame = source.convert("RGB")
+                    frame.thumbnail((1280, 1280))
+                    buffer = io.BytesIO()
+                    frame.save(buffer, format="JPEG", quality=82)
+                    encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
+                    frames.append({
+                        "type": "image_url",
+                        "image_url": {"url": "data:image/jpeg;base64," + encoded, "detail": "high"},
+                    })
         if not frames:
             return False
 
