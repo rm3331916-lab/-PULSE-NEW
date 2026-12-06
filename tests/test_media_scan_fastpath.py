@@ -114,10 +114,12 @@ class MediaSpamOcrTests(unittest.IsolatedAsyncioTestCase):
         )
         frame = Image.new("RGB", (16, 16), "white")
         fake_client = FakeClient()
-        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key", "PULSE_IMAGE_SEXUAL_THRESHOLD": "0.80"}), \\
-             patch("pulse.ai_moderation._decode_media_frames", return_value=[frame]), \\
-             patch("pulse.ai_moderation._local_ocr_text", return_value="ordinary image text"), \\
-             patch("pulse.ai_moderation._get_client", return_value=fake_client):
+        with (
+            patch.dict(os.environ, {"OPENAI_API_KEY": "test-key", "PULSE_IMAGE_SEXUAL_THRESHOLD": "0.80"}),
+            patch("pulse.ai_moderation._decode_media_frames", return_value=[frame]),
+            patch("pulse.ai_moderation._local_ocr_text", return_value="ordinary image text"),
+            patch("pulse.ai_moderation._get_client", return_value=fake_client),
+        ):
             self.assertTrue(await image_contains_profanity(FakeBot(), message, spam_only=True))
 
     async def test_ordinary_text_inside_photo_is_not_spam(self):
