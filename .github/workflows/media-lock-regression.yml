@@ -1,4 +1,4 @@
-name: Media lock regression tests
+name: Moderation regression tests
 
 on:
   push:
@@ -9,7 +9,7 @@ on:
       - feature/group-manager-bot
 
 jobs:
-  media-lock-tests:
+  moderation-regression-tests:
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -26,3 +26,5 @@ jobs:
         run: python -m compileall -q bot.py bot2_app.py pulse
       - name: Run media lock regression tests
         run: python -m unittest discover -s tests -p 'test_media_lock_matching.py' -v
+      - name: Run force-join regression tests
+        run: python -m unittest discover -s tests -p 'test_force_join_fail_open.py' -v
