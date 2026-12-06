@@ -3,6 +3,7 @@ import unittest
 from types import SimpleNamespace
 
 from bot2_app import message_lock_matches, select_message_lock_action
+from pulse.ai_moderation import contains_profanity_text
 
 
 def message(**overrides):
@@ -90,6 +91,12 @@ class MediaLockMatchingTests(unittest.TestCase):
             {"lock_video_action": 1, "lock_media_action": 0},
         )
         self.assertEqual((selected, action), ("video", 1))
+
+    def test_ocr_text_profanity_detection_is_word_bounded(self):
+        self.assertTrue(contains_profanity_text("متن شامل fuck است"))
+        self.assertTrue(contains_profanity_text("این کلمه کصکش نوشته شده"))
+        self.assertFalse(contains_profanity_text("This is a normal sticker"))
+        self.assertFalse(contains_profanity_text("classical"))
 
     def test_warning_action_does_not_require_restrict_permission(self):
         from bot2_app import lock_action_required_permission
