@@ -439,6 +439,21 @@ def select_message_lock_action(matches: list[str], current_settings: dict) -> tu
     return None, 0
 
 
+def message_media_types(msg) -> list[str]:
+    """Return actual Telegram media payload types; plain text and emoji are never media."""
+    fields = (
+        ("photo", "photo"),
+        ("video", "video"),
+        ("animation", "animation"),
+        ("document", "document"),
+        ("voice", "voice"),
+        ("audio", "audio"),
+        ("sticker", "sticker"),
+        ("video_note", "video_note"),
+    )
+    return [label for field, label in fields if getattr(msg, field, None) is not None]
+
+
 def message_lock_matches(msg, text: str) -> list[str]:
     """Return all message categories that match, from most specific to broadest."""
     matches = []
@@ -533,12 +548,10 @@ def message_lock_matches(msg, text: str) -> list[str]:
         matches.append("inline")
     if getattr(msg, "video_note", None) is not None:
         matches.append("selfie")
-    # The broad "media" lock matches GIF animations only for this test.
-    # Still photos and ordinary text are intentionally excluded.
-    if animation is not None or (
-        document is not None
-        and (getattr(document, "mime_type", "") or "").lower() == "image/gif"
-    ):
+    # The broad media lock is an umbrella fallback for real media payloads.
+    # Specific locks above (photo/gif/video/voice/music/sticker/file/selfie)
+    # take priority; text and emoji alone must never match "media".
+    if message_media_types(msg):
         matches.append("media")
     if re.search(r"[آ-ی]", text):
         matches.append("persian")
@@ -1398,22 +1411,48 @@ async def username_lock_disable_command(update: Update, context: ContextTypes.DE
     set_lock_action(chat.id, "username", 0)
     await update.effective_message.reply_text("قفل یوزرنیم غیرفعال شد.")
 
-async def media_lock_enable_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+async def enable_content_lock_command(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, key: str, label: str
+) -> None:
+    """Enable a media lock without overwriting its configured moderation action."""
     if not await require_admin(update, context):
         return
     chat, message = update.effective_chat, update.effective_message
     if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP) or not message:
         return
+
+    current_action = int(settings(chat.id).get(LOCK_ACTION_FIELDS[key], 0) or 0)
+    selected_action = current_action or 1
     try:
         bot_member = await context.bot.get_chat_member(chat.id, context.bot.id)
     except TelegramError:
-        await message.reply_text("مجوز حذف پیام‌های ربات بررسی نشد؛ دسترسی ربات را بررسی کن.")
+        await message.reply_text("دسترسی ربات بررسی نشد؛ دسترسی‌های مدیریتی ربات را بررسی کن.")
         return
-    if bot_member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator") or not getattr(bot_member, "can_delete_messages", False):
-        await message.reply_text("برای فعال‌کردن قفل رسانه، ربات باید مجوز حذف پیام‌ها داشته باشد.")
+
+    if bot_member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator"):
+        await message.reply_text("برای فعال‌کردن این قفل، ربات باید مدیر گروه باشد.")
         return
-    set_lock_action(chat.id, "media", 1)
-    await message.reply_text("●رسانه موفقیت قفل شد")
+
+    required = {
+        1: ("can_delete_messages", "حذف پیام‌ها"),
+        2: ("can_restrict_members", "محدودکردن و اخراج اعضا"),
+        4: ("can_restrict_members", "محدودکردن و اخراج اعضا"),
+    }.get(selected_action)
+    if required and not getattr(bot_member, required[0], False):
+        await message.reply_text(
+            f"برای حالت انتخاب‌شدهٔ قفل {label}، ربات باید مجوز «{required[1]}» داشته باشد."
+        )
+        return
+
+    # A never-configured lock defaults to delete; an existing panel selection
+    # (delete/ban/warn/mute) is preserved.
+    if current_action == 0:
+        set_lock_action(chat.id, key, 1)
+    await message.reply_text(f"قفل {label} فعال شد؛ حالت انتخاب‌شده حفظ شد.")
+
+
+async def media_lock_enable_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await enable_content_lock_command(update, context, "media", "رسانه")
 
 
 async def media_lock_disable_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1423,25 +1462,11 @@ async def media_lock_disable_command(update: Update, context: ContextTypes.DEFAU
     if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP) or not message:
         return
     set_lock_action(chat.id, "media", 0)
-    await message.reply_text("●رسانه موفقیت باز شد")
+    await message.reply_text("قفل رسانه باز شد.")
 
 
 async def photo_lock_enable_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not await require_admin(update, context):
-        return
-    chat, message = update.effective_chat, update.effective_message
-    if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP) or not message:
-        return
-    try:
-        bot_member = await context.bot.get_chat_member(chat.id, context.bot.id)
-    except TelegramError:
-        await message.reply_text("مجوز حذف پیام‌های ربات بررسی نشد؛ دسترسی ربات را بررسی کن.")
-        return
-    if bot_member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator") or not getattr(bot_member, "can_delete_messages", False):
-        await message.reply_text("برای فعال‌کردن قفل عکس، ربات باید مجوز حذف پیام‌ها داشته باشد.")
-        return
-    set_lock_action(chat.id, "photo", 1)
-    await message.reply_text("قفل عکس فعال شد.")
+    await enable_content_lock_command(update, context, "photo", "عکس")
 
 
 async def photo_lock_disable_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1455,21 +1480,7 @@ async def photo_lock_disable_command(update: Update, context: ContextTypes.DEFAU
 
 
 async def gif_lock_enable_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not await require_admin(update, context):
-        return
-    chat, message = update.effective_chat, update.effective_message
-    if not chat or chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP) or not message:
-        return
-    try:
-        bot_member = await context.bot.get_chat_member(chat.id, context.bot.id)
-    except TelegramError:
-        await message.reply_text("مجوز حذف پیام‌های ربات بررسی نشد؛ دسترسی ربات را بررسی کن.")
-        return
-    if bot_member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator") or not getattr(bot_member, "can_delete_messages", False):
-        await message.reply_text("برای فعال‌کردن قفل گیف، ربات باید مجوز حذف پیام‌ها داشته باشد.")
-        return
-    set_lock_action(chat.id, "gif", 1)
-    await message.reply_text("قفل گیف فعال شد.")
+    await enable_content_lock_command(update, context, "gif", "گیف")
 
 
 async def gif_lock_disable_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -4095,9 +4106,11 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
             chat.id, s.get("lock_username_action", 0),
         )
     if reason:
+        media_types = message_media_types(msg)
         LOG.info(
-            "Moderation matched chat=%s user=%s reason=%s action=%s",
-            chat.id, user.id, reason, action,
+            "Moderation matched chat=%s user=%s reason=%s action=%s "
+            "matched_locks=%s media_types=%s",
+            chat.id, user.id, reason, action, matched_locks, media_types,
         )
     if not reason and s.get("anti_flood",1) and len(q) >= FLOOD_LIMIT:
         reason, action = "flood", 1
