@@ -156,6 +156,16 @@ async def analyze_message(text: str) -> Optional[AIResult]:
         LOG.warning("AI moderation unavailable; using local moderation only: %s", exc)
         return None
 
+def contains_profanity_text(text: str) -> bool:
+    """Match the explicit Persian/English profanity list in OCR text."""
+    return bool(re.search(
+        r"(?<![\w])(?:کصکش|کص|کیر|جنده|حرومزاده)(?![\w])|"
+        r"(?<![A-Za-z])(?:fuck|shit|bitch)(?![A-Za-z])",
+        text or "",
+        re.I,
+    ))
+
+
 async def image_contains_profanity(bot, message) -> bool:
     """OCR visible text in still images/GIF frames and match the local profanity list.
 
@@ -234,12 +244,7 @@ async def image_contains_profanity(bot, message) -> bool:
             ],
         )
         visible_text = response.choices[0].message.content or ""
-        return bool(re.search(
-            r"(?<![\w])(?:کصکش|کص|کیر|جنده|حرومزاده)(?![\w])|"
-            r"(?<![A-Za-z])(?:fuck|shit|bitch)(?![A-Za-z])",
-            visible_text,
-            re.I,
-        ))
+        return contains_profanity_text(visible_text)
     except Exception as exc:
         LOG.warning("Image text scan unavailable; keeping media unchanged: %s", exc)
         return False
