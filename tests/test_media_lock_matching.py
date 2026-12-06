@@ -1,4 +1,4 @@
-"""Regression tests for independent and umbrella media moderation locks."""
+"""Regression tests ensuring ordinary media is not blanket-deleted."""
 import unittest
 from types import SimpleNamespace
 
@@ -29,18 +29,12 @@ class MediaLockMatchingTests(unittest.TestCase):
         self.assertNotIn("media", matches)
 
     def test_empty_optional_media_collections_do_not_match_media(self):
-        # An empty Telegram photo sequence is not an uploaded photo.
         msg = message(text="سلام", photo=[])
-        self.assertNotIn("media", message_lock_matches(msg, msg.text))
+        matches = message_lock_matches(msg, msg.text)
+        self.assertNotIn("photo", matches)
+        self.assertNotIn("media", matches)
 
-    def test_enabled_media_lock_does_not_select_for_plain_text_or_empty_photo(self):
-        settings = {"lock_media_action": 1}
-        for msg in (message(text="سلام"), message(text="سلام", photo=[])):
-            with self.subTest(msg=msg):
-                matches = message_lock_matches(msg, msg.text)
-                self.assertEqual(select_message_lock_action(matches, settings), (None, 0))
-
-    def test_each_supported_media_payload_matches_umbrella_media(self):
+    def test_normal_media_payloads_never_match_broad_media_lock(self):
         payloads = (
             ("photo", [object()]),
             ("video", object()),
@@ -53,33 +47,43 @@ class MediaLockMatchingTests(unittest.TestCase):
         )
         for field, payload in payloads:
             with self.subTest(field=field):
-                msg = message(**{field: payload})
-                self.assertIn("media", message_lock_matches(msg, ""))
+                matches = message_lock_matches(message(**{field: payload}), "")
+                self.assertNotIn("media", matches)
 
-    def test_gif_document_matches_gif_file_and_media(self):
+    def test_gif_document_matches_specific_gif_and_file_categories_only(self):
         msg = message(document=SimpleNamespace(mime_type="image/gif"))
         matches = message_lock_matches(msg, "")
         self.assertIn("gif", matches)
         self.assertIn("file", matches)
-        self.assertIn("media", matches)
+        self.assertNotIn("media", matches)
 
-    def test_specific_lock_action_has_priority_over_media_fallback(self):
+    def test_umbrella_media_setting_cannot_delete_ordinary_media(self):
+        payloads = (
+            message(photo=[object()]),
+            message(animation=object()),
+            message(sticker=object()),
+        )
+        settings = {"lock_media_action": 1}
+        for msg in payloads:
+            with self.subTest(msg=msg):
+                matches = message_lock_matches(msg, "")
+                self.assertEqual(select_message_lock_action(matches, settings), (None, 0))
+
+    def test_explicit_photo_lock_still_works_when_enabled(self):
         matches = message_lock_matches(message(photo=[object()]), "")
         selected, action = select_message_lock_action(
-            matches,
-            {"lock_photo_action": 3, "lock_media_action": 1},
+            matches, {"lock_photo_action": 1}
         )
-        self.assertEqual((selected, action), ("photo", 3))
+        self.assertEqual((selected, action), ("photo", 1))
 
-    def test_media_fallback_applies_when_specific_lock_is_off(self):
+    def test_specific_photo_lock_off_leaves_photo_untouched(self):
         matches = message_lock_matches(message(photo=[object()]), "")
         selected, action = select_message_lock_action(
-            matches,
-            {"lock_photo_action": 0, "lock_media_action": 1},
+            matches, {"lock_photo_action": 0, "lock_media_action": 1}
         )
-        self.assertEqual((selected, action), ("media", 1))
+        self.assertEqual((selected, action), (None, 0))
 
-    def test_media_off_does_not_override_specific_lock(self):
+    def test_media_off_does_not_override_specific_video_lock(self):
         matches = message_lock_matches(message(video=object()), "")
         selected, action = select_message_lock_action(
             matches,
