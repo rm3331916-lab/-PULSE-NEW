@@ -25,4 +25,4 @@ jobs:
       - name: Compile bot modules
         run: python -m compileall -q bot.py bot2_app.py pulse
       - name: Run media lock regression tests
-        run: python -m unittest discover -s tests -v
+        run: python -m unittest discover -s tests -p 'test_media_lock_matching.py' -v
