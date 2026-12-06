@@ -4038,7 +4038,7 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
             # Layer 2: repeated identical text from the same sender.
             repeats = REPEAT_ACTIVITY[key]
             if text.strip():
-                repeats.append(re.sub(r"\\s+"," ",text.casefold())[:180])
+                repeats.append(re.sub(r"\s+"," ",text.casefold())[:180])
                 while len(repeats)>4: repeats.popleft()
                 if len(repeats)>=4 and len(set(repeats))==1:
                     reason, action = "repeat", 1
