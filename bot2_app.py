@@ -427,6 +427,15 @@ def set_lock_action(chat_id: int, key: str, action: int) -> None:
             c.execute("UPDATE group_settings SET lock_forward=? WHERE chat_id=?", (int(action != 0), chat_id))
         c.commit()
 
+def lock_action_required_permission(action: int) -> tuple[str, str] | None:
+    """Return the Telegram bot permission required by a moderation action."""
+    return {
+        1: ("can_delete_messages", "حذف پیام‌ها"),
+        2: ("can_restrict_members", "محدودکردن و اخراج اعضا"),
+        4: ("can_restrict_members", "محدودکردن و اخراج اعضا"),
+    }.get(int(action or 0))
+
+
 def select_message_lock_action(matches: list[str], current_settings: dict) -> tuple[Optional[str], int]:
     """Resolve the first enabled matching lock and its configured action."""
     for lock_key in matches:
@@ -1433,11 +1442,7 @@ async def enable_content_lock_command(
         await message.reply_text("برای فعال‌کردن این قفل، ربات باید مدیر گروه باشد.")
         return
 
-    required = {
-        1: ("can_delete_messages", "حذف پیام‌ها"),
-        2: ("can_restrict_members", "محدودکردن و اخراج اعضا"),
-        4: ("can_restrict_members", "محدودکردن و اخراج اعضا"),
-    }.get(selected_action)
+    required = lock_action_required_permission(selected_action)
     if required and not getattr(bot_member, required[0], False):
         await message.reply_text(
             f"برای حالت انتخاب‌شدهٔ قفل {label}، ربات باید مجوز «{required[1]}» داشته باشد."
@@ -2887,9 +2892,11 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                             reply_markup=lock_action_keyboard(key, page), parse_mode="HTML",
                         )
                         return
-                    required = "can_delete_messages" if action == 1 else "can_restrict_members"
-                    if bot_member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator") or not getattr(bot_member, required, False):
-                        permission_label = "حذف پیام‌ها" if action == 1 else "محدودکردن و اخراج اعضا"
+                    required = lock_action_required_permission(action)
+                    if bot_member.status not in (ChatMemberStatus.ADMINISTRATOR, "creator") or (
+                        required and not getattr(bot_member, required[0], False)
+                    ):
+                        permission_label = required[1] if required else "مدیر گروه بودن"
                         await q.edit_message_text(
                             panel_header(f"قفل {LOCK_REASON_LABELS[key]}", Update(update.update_id, callback_query=q),
                                          f"این عملکرد ذخیره نشد؛ ربات باید مجوز «{permission_label}» داشته باشد."),
