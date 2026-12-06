@@ -50,6 +50,44 @@ class MediaRoutingTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(call.args == (b"video-bytes", True, False) for call in decode.call_args_list))
 
 
+class MediaSpamOcrTests(unittest.IsolatedAsyncioTestCase):
+    async def test_spam_text_inside_photo_is_detected_without_api_key(self):
+        class FakeTelegramFile:
+            async def download_as_bytearray(self):
+                return bytearray(b"image-bytes")
+
+        class FakeBot:
+            async def get_file(self, file_id):
+                return FakeTelegramFile()
+
+        message = SimpleNamespace(
+            caption="", photo=[SimpleNamespace(file_id="photo-id")],
+            animation=None, sticker=None, video=None, video_note=None, document=None,
+        )
+        with patch.dict(os.environ, {"OPENAI_API_KEY": ""}), \
+             patch("pulse.ai_moderation._decode_media_frames", return_value=[object()]), \
+             patch("pulse.ai_moderation._local_ocr_text", return_value="Guaranteed crypto profit https://example.invalid"):
+            self.assertTrue(await image_contains_profanity(FakeBot(), message, spam_only=True))
+
+    async def test_ordinary_text_inside_photo_is_not_spam(self):
+        class FakeTelegramFile:
+            async def download_as_bytearray(self):
+                return bytearray(b"image-bytes")
+
+        class FakeBot:
+            async def get_file(self, file_id):
+                return FakeTelegramFile()
+
+        message = SimpleNamespace(
+            caption="", photo=[SimpleNamespace(file_id="photo-id")],
+            animation=None, sticker=None, video=None, video_note=None, document=None,
+        )
+        with patch.dict(os.environ, {"OPENAI_API_KEY": ""}), \
+             patch("pulse.ai_moderation._decode_media_frames", return_value=[object()]), \
+             patch("pulse.ai_moderation._local_ocr_text", return_value="A normal family photo"):
+            self.assertFalse(await image_contains_profanity(FakeBot(), message, spam_only=True))
+
+
 class MediaDecodeFastPathTests(unittest.TestCase):
     def test_still_image_decodes_to_rgb_frame(self):
         source = Image.new("RGB", (64, 48), "white")
