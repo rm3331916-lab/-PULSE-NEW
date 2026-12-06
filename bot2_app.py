@@ -1041,7 +1041,7 @@ def settings_submenu_keyboard(section: str = "advanced_settings", s: dict | None
     s = s or {}
     if section == "group_locks":
         rows.append([InlineKeyboardButton(fancy_button_label("قفل هکر"), callback_data="hackerlock:open")])
-        rows.append([InlineKeyboardButton(fancy_button_label("اسپم هوشمند | انتخاب حالت"), callback_data="spam:open")])
+        rows.append([InlineKeyboardButton("『𓆩اسپم هوشمند 𓆪』", callback_data="spam:open")])
         rows.append([InlineKeyboardButton(fancy_button_label(f"{toggle(int(s.get('anti_flood', 1)))} سیل هوشمند"), callback_data="toggle:anti_flood:group_locks")])
     if section == "advanced_settings":
         rows.append([InlineKeyboardButton(fancy_button_label("تنظیم محتوا پیشرفته"), callback_data="panel:force_join_settings")])
