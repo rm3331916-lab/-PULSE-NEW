@@ -128,15 +128,33 @@ async def _classify_suspicious_link(client, text: str) -> Optional[AIResult]:
     return result
 
 
-async def analyze_message(text: str) -> Optional[AIResult]:
-    """Run dedicated safety moderation, then URL-specific scam/spam analysis.
-
-    Returns None when AI is not configured or the provider is unavailable;
-    deterministic moderation continues to work in that case.
-    """
-    api_key = os.getenv("OPENAI_API_KEY", "").strip()
-    if not api_key or not text or not text.strip():
+def _local_text_result(text: str) -> Optional[AIResult]:
+    """Conservative offline checks; this is rules-based moderation, not a hosted AI."""
+    if not text or not text.strip():
         return None
+    if contains_profanity_text(text):
+        return AIResult("harassment", 0.96, "Local explicit-language rule")
+    try:
+        from .spam_detection import text_spam_reason
+        reason = text_spam_reason(text)
+    except Exception:
+        reason = None
+    if reason:
+        return AIResult("spam", 0.96, f"Local spam rule: {reason}")
+    return None
+
+
+async def analyze_message(text: str) -> Optional[AIResult]:
+    """Use the hosted model when configured, otherwise conservative offline rules.
+
+    Offline checks require no API key. Provider failures fall back to the same
+    local checks and never interrupt Telegram message handling.
+    """
+    if not text or not text.strip():
+        return None
+    api_key = os.getenv("OPENAI_API_KEY", "").strip()
+    if not api_key:
+        return _local_text_result(text)
 
     try:
         client = _get_client(api_key)
@@ -150,11 +168,11 @@ async def analyze_message(text: str) -> Optional[AIResult]:
             if moderation_result:
                 return moderation_result
 
-        return await _classify_suspicious_link(client, text)
+        link_result = await _classify_suspicious_link(client, text)
+        return link_result or _local_text_result(text)
     except Exception as exc:
-        # Keep the Telegram update loop alive if the AI provider is unavailable.
         LOG.warning("AI moderation unavailable; using local moderation only: %s", exc)
-        return None
+        return _local_text_result(text)
 
 def contains_profanity_text(text: str) -> bool:
     """Match the explicit Persian/English profanity list in OCR text."""
@@ -166,16 +184,50 @@ def contains_profanity_text(text: str) -> bool:
     ))
 
 
-async def image_contains_profanity(bot, message) -> bool:
-    """OCR visible text in supported still images, GIF frames, and static stickers.
+def _local_ocr_text(images) -> str:
+    """Read visible text locally with Tesseract; return empty text on any OCR failure."""
+    try:
+        import pytesseract
+        language = os.getenv("PULSE_OCR_LANG", "fas+eng")
+        min_confidence = float(os.getenv("PULSE_OCR_MIN_CONFIDENCE", "65"))
+        collected = []
+        for image in images:
+            data = pytesseract.image_to_data(
+                image,
+                lang=language,
+                config="--psm 11",
+                output_type=pytesseract.Output.DICT,
+            )
+            words = data.get("text", [])
+            confidences = data.get("conf", [])
+            for word, confidence in zip(words, confidences):
+                try:
+                    score = float(confidence)
+                except (TypeError, ValueError):
+                    continue
+                word = str(word or "").strip()
+                if word and score >= min_confidence:
+                    collected.append(word)
+        return " ".join(collected)
+    except Exception as exc:
+        # OCR is optional at runtime. Missing Tesseract/model data must never
+        # turn into a deletion decision.
+        LOG.debug("Local OCR unavailable; media will be kept: %s", exc)
+        return ""
 
-    Optional: requires OPENAI_API_KEY and Pillow. Video-based animations are
-    sampled when ffmpeg support is available. Any provider/download/format
-    failure is fail-open so ordinary media is never removed because scanning failed.
+
+async def image_contains_profanity(bot, message) -> bool:
+    """Conservatively scan visible text in still images, GIF frames and stickers.
+
+    Local Tesseract OCR works without an API key. If OPENAI_API_KEY is set,
+    the optional vision transcription remains an additional check. OCR/model,
+    download, size or format failures are fail-open and keep the media.
+    This detects written words only; it does not claim to classify visual scenes.
     """
     api_key = os.getenv("OPENAI_API_KEY", "").strip()
-    if not api_key:
-        return False
+    caption = getattr(message, "caption", None) or ""
+    if contains_profanity_text(caption):
+        return True
 
     file_id = None
     video_payload = False
@@ -212,9 +264,10 @@ async def image_contains_profanity(bot, message) -> bool:
         if not raw or len(raw) > 8 * 1024 * 1024:
             return False
 
-        frames = []
+        frame_images = []
+        vision_frames = []
         if video_payload:
-            # Telegram normally sends GIF animations as MP4; sample up to three frames.
+            # Telegram GIF-style animations and video stickers are commonly MP4.
             import imageio_ffmpeg
             with tempfile.NamedTemporaryFile(suffix=".mp4") as media_file:
                 media_file.write(raw)
@@ -228,14 +281,9 @@ async def image_contains_profanity(bot, message) -> bool:
                 width, height = metadata["size"]
                 for frame_bytes in reader:
                     frame = Image.frombytes("RGB", (width, height), frame_bytes)
-                    buffer = io.BytesIO()
-                    frame.save(buffer, format="JPEG", quality=82)
-                    encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
-                    frames.append({
-                        "type": "image_url",
-                        "image_url": {"url": "data:image/jpeg;base64," + encoded, "detail": "high"},
-                    })
-                    if len(frames) >= 3:
+                    frame.thumbnail((1280, 1280))
+                    frame_images.append(frame)
+                    if len(frame_images) >= 3:
                         break
                 reader.close()
         else:
@@ -246,16 +294,28 @@ async def image_contains_profanity(bot, message) -> bool:
                     source.seek(index)
                     frame = source.convert("RGB")
                     frame.thumbnail((1280, 1280))
-                    buffer = io.BytesIO()
-                    frame.save(buffer, format="JPEG", quality=82)
-                    encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
-                    frames.append({
-                        "type": "image_url",
-                        "image_url": {"url": "data:image/jpeg;base64," + encoded, "detail": "high"},
-                    })
-        if not frames:
+                    frame_images.append(frame.copy())
+
+        if not frame_images:
             return False
 
+        # The local OCR path is the default and does not require a network/API key.
+        local_text = _local_ocr_text(frame_images)
+        if contains_profanity_text(local_text):
+            return True
+
+        # Optional hosted vision transcription is retained for installations
+        # that already configure an API key; it is never required for startup.
+        if not api_key:
+            return False
+        for frame in frame_images:
+            buffer = io.BytesIO()
+            frame.save(buffer, format="JPEG", quality=82)
+            encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
+            vision_frames.append({
+                "type": "image_url",
+                "image_url": {"url": "data:image/jpeg;base64," + encoded, "detail": "high"},
+            })
         client = _get_client(api_key)
         response = await client.chat.completions.create(
             model=os.getenv("PULSE_VISION_MODEL", "gpt-4o-mini"),
@@ -272,12 +332,12 @@ async def image_contains_profanity(bot, message) -> bool:
                 },
                 {"role": "user", "content": [
                     {"type": "text", "text": "Read visible written text in these image frames."},
-                    *frames,
+                    *vision_frames,
                 ]},
             ],
         )
         visible_text = response.choices[0].message.content or ""
         return contains_profanity_text(visible_text)
     except Exception as exc:
-        LOG.warning("Image text scan unavailable; keeping media unchanged: %s", exc)
+        LOG.warning("Media text scan unavailable; keeping media unchanged: %s", exc)
         return False
