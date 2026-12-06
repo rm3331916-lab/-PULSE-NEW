@@ -1,8 +1,9 @@
 import unittest
 
 from bot2_app import (
-    MAIN_PANEL_ITEMS, LIST_PAGE_1, LIST_PAGE_2, SETTINGS_ITEMS, main_keyboard,
-    list_page_keyboard, settings_keyboard, settings_submenu_keyboard,
+    MAIN_PANEL_ITEMS, LIST_PAGE_1, LIST_PAGE_2, SETTINGS_ITEMS, LOCK_PAGES,
+    main_keyboard, list_page_keyboard, settings_keyboard, settings_submenu_keyboard,
+    lock_page_keyboard,
 )
 
 
@@ -40,6 +41,18 @@ class PanelNavigationTests(unittest.TestCase):
             ["list:banned", "list:muted", "list:warnings", "list:tabchi"],
         )
         self.assertEqual(LIST_PAGE_2, [])
+
+    def test_media_lock_is_restored_without_replacing_individual_media_locks(self):
+        first_page = LOCK_PAGES[0]
+        self.assertIn(("media", "رسانه"), first_page)
+        all_lock_keys = {key for page in LOCK_PAGES for key, _ in page}
+        self.assertTrue({"photo", "video", "sticker"}.issubset(all_lock_keys))
+        markup = lock_page_keyboard(1, {"lock_media_action": 0})
+        self.assertTrue(any("قفل رسانه" in button.text for row in markup.inline_keyboard for button in row))
+        self.assertIn(
+            "lock:choose:media:1",
+            [button.callback_data for row in markup.inline_keyboard for button in row],
+        )
 
     def test_settings_menu_and_navigation_match_current_panel(self):
         self.assertEqual(
