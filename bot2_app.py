@@ -57,7 +57,7 @@ WEEKDAY_FA = ["دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشن
 # Plain Persian text aliases are supported in groups alongside the existing /commands.
 PERSIAN_COMMAND_ALIASES = {
     "شروع": "start", "راهنما": "help", "پنل": "panel", "پنل لینک": "link_panel", "لینک": "link_panel", "نصب": "install", "لقب ربات": "nickname",
-    "ادمین": "admin_panel", "تنظیم ادمین": "admin_panel", "افزودن مدیر": "admin_panel",
+    "ادمین": "admin_panel", "مدیران": "admin_panel", "تنظیم ادمین": "admin_panel", "افزودن مدیر": "admin_panel",
     "دسترسی مدیران": "admin_access", "دسترسی": "admin_access", "ویژه": "special_member", "تنظیم ویژه": "special_member", "لغو ویژه": "special_revoke",
     "حذف ادمین": "demote_admin", "حذف مدیر": "demote_admin", "promoteadmin": "admin_panel", "demoteadmin": "demote_admin",
     "تگ": "tag", "tag": "tag",
@@ -65,7 +65,7 @@ PERSIAN_COMMAND_ALIASES = {
     "مالک": "owner", "پشتیبانی": "support",
     "پاکسازی لیست سکوت": "clear_mutes", "لیست سکوت": "list_mutes",
     "پاکسازی لیست بن": "clear_bans", "لیست بن": "list_bans",
-    "پاکسازی لیست اخطار": "clear_warnings", "لیست اخطار": "list_warnings",
+    "پاکسازی لیست اخطار": "clear_warnings", "لیست اخطار": "list_warnings", "حذف اخطار": "clearwarn", "لغو اخطار": "clearwarn",
     "تعداد اخطار": "warning_config",
     "اخطار": "warn", "سکوت": "mute", "رفع سکوت": "unmute", "حذف سکوت": "unmute",
     "بن": "ban", "مسدود": "ban", "مسدودسازی": "ban", "رفع مسدودی": "unban", "حذف بن": "unban", "سیک": "kick", "اخراج": "kick",
@@ -772,7 +772,7 @@ def init_db() -> None:
 def ensure_group(chat_id: int, title: str = "") -> None:
     with db() as c:
         c.execute(
-            "INSERT INTO group_settings(chat_id,title,lock_links,lock_username_action) VALUES(?,?,0,0) "
+            "INSERT INTO group_settings(chat_id,title,lock_links,lock_username_action) VALUES(?,?,1,1) "
             "ON CONFLICT(chat_id) DO UPDATE SET title=excluded.title",
             (chat_id, title),
         )
@@ -3221,7 +3221,7 @@ def mute_duration(args: list[str], has_reply: bool = False) -> tuple[Optional[in
             return total, f"{persian_digits(amount)} ساعت"
         return total, f"{persian_digits(amount)} دقیقه"
 
-    return None, "دائمی"
+    return 10, "۱۰ دقیقه"
 
 
 async def resolve_target(update: Update, context: ContextTypes.DEFAULT_TYPE):
