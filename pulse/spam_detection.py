@@ -59,9 +59,13 @@ def text_spam_reason(value: str) -> Optional[str]:
 
 def media_signature(message) -> Optional[str]:
     """Stable Telegram unique media identifier; never downloads media."""
-    for field in ("sticker", "animation", "video", "document", "audio",
-                  "voice", "video_note"):
+    # Repeated GIFs/animations are common normal group content. Do not classify
+    # them as repeated-media spam merely because the same animation was shared.
+    # GIF profanity is handled separately by the optional sampled-frame OCR.
+    for field in ("sticker", "video", "document", "audio", "voice", "video_note"):
         item = getattr(message, field, None)
+        if field == "document" and (getattr(item, "mime_type", "") or "").lower() == "image/gif":
+            continue
         unique = getattr(item, "file_unique_id", None) if item else None
         if unique:
             return f"{field}:{unique}"
