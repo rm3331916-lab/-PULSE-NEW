@@ -313,6 +313,14 @@ async def image_contains_profanity(bot, message) -> bool:
     animation = getattr(message, "animation", None)
     if not file_id and animation:
         file_id, video_payload = animation.file_id, True
+    # Ordinary Telegram videos and video notes are also scanned when the
+    # umbrella media/profanity lock is enabled; both are MP4 payloads.
+    video = getattr(message, "video", None)
+    if not file_id and video:
+        file_id, video_payload = video.file_id, True
+    video_note = getattr(message, "video_note", None)
+    if not file_id and video_note:
+        file_id, video_payload = video_note.file_id, True
     if not file_id:
         sticker = getattr(message, "sticker", None)
         if sticker:
@@ -324,10 +332,13 @@ async def image_contains_profanity(bot, message) -> bool:
                 file_id = sticker.file_id
     if not file_id:
         document = getattr(message, "document", None)
-        if document and (getattr(document, "mime_type", "") or "").lower() in {
+        document_mime = (getattr(document, "mime_type", "") or "").lower() if document else ""
+        if document and document_mime in {
             "image/gif", "image/webp", "image/png", "image/jpeg"
         }:
             file_id = document.file_id
+        elif document and document_mime == "video/mp4":
+            file_id, video_payload = document.file_id, True
     if not file_id:
         return False
 
@@ -337,9 +348,16 @@ async def image_contains_profanity(bot, message) -> bool:
         import time
 
         scan_started = time.perf_counter()
+        download_started = time.perf_counter()
         telegram_file = await bot.get_file(file_id)
         raw = bytes(await telegram_file.download_as_bytearray())
+        download_ms = (time.perf_counter() - download_started) * 1000
         if not raw or len(raw) > 8 * 1024 * 1024:
+            LOG.info(
+                "Media scan skipped type=%s bytes=%s download_ms=%.1f total_ms=%.1f reason=empty_or_over_limit",
+                "video" if video_payload else ("tgs" if tgs_payload else "image"),
+                len(raw), download_ms, (time.perf_counter() - scan_started) * 1000,
+            )
             return False
 
         # FFmpeg/Pillow decoding and Tesseract OCR are CPU-bound. Run them in
@@ -354,19 +372,25 @@ async def image_contains_profanity(bot, message) -> bool:
         ocr_started = time.perf_counter()
         local_text = await asyncio.to_thread(_local_ocr_text, frame_images)
         ocr_ms = (time.perf_counter() - ocr_started) * 1000
-        LOG.info(
-            "Media scan timing type=%s bytes=%s frames=%s decode_ms=%.1f ocr_ms=%.1f total_ms=%.1f",
-            "tgs" if tgs_payload else ("video" if video_payload else "image"),
-            len(raw), len(frame_images), decode_ms, ocr_ms,
-            (time.perf_counter() - scan_started) * 1000,
-        )
         if contains_profanity_text(local_text):
+            LOG.info(
+                "Media scan timing type=%s bytes=%s frames=%s download_ms=%.1f decode_ms=%.1f ocr_ms=%.1f moderation_ms=0.0 total_ms=%.1f decision=ocr",
+                "tgs" if tgs_payload else ("video" if video_payload else "image"),
+                len(raw), len(frame_images), download_ms, decode_ms, ocr_ms,
+                (time.perf_counter() - scan_started) * 1000,
+            )
             return True
 
         # The moderation endpoint accepts image inputs directly. It returns
         # category scores without a separate generative vision call.
         # If no key is configured, preserve the existing offline OCR behavior.
         if not api_key:
+            LOG.info(
+                "Media scan timing type=%s bytes=%s frames=%s download_ms=%.1f decode_ms=%.1f ocr_ms=%.1f moderation_ms=0.0 total_ms=%.1f provider=disabled",
+                "tgs" if tgs_payload else ("video" if video_payload else "image"),
+                len(raw), len(frame_images), download_ms, decode_ms, ocr_ms,
+                (time.perf_counter() - scan_started) * 1000,
+            )
             return False
         image_inputs = []
         for frame in frame_images:
@@ -378,17 +402,21 @@ async def image_contains_profanity(bot, message) -> bool:
                 "image_url": {"url": "data:image/jpeg;base64," + encoded},
             })
         client = _get_client(api_key)
+        moderation_started = time.perf_counter()
         moderation_response = await client.moderations.create(
             model="omni-moderation-latest",
             input=image_inputs,
         )
+        moderation_ms = (time.perf_counter() - moderation_started) * 1000
         results = getattr(moderation_response, "results", None) or []
         threshold = float(os.getenv("PULSE_IMAGE_SEXUAL_THRESHOLD", "0.80"))
         flagged = any(_image_moderation_flagged(item, threshold) for item in results)
         LOG.info(
-            "Image moderation timing type=%s frames=%s flagged=%s threshold=%.2f",
+            "Media scan timing type=%s bytes=%s frames=%s download_ms=%.1f decode_ms=%.1f ocr_ms=%.1f moderation_ms=%.1f total_ms=%.1f flagged=%s threshold=%.2f",
             "tgs" if tgs_payload else ("video" if video_payload else "image"),
-            len(frame_images), flagged, threshold,
+            len(raw), len(frame_images), download_ms, decode_ms, ocr_ms,
+            moderation_ms, (time.perf_counter() - scan_started) * 1000,
+            flagged, threshold,
         )
         return flagged
     except Exception as exc:
