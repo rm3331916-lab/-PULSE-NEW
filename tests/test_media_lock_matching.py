@@ -51,12 +51,29 @@ class MediaLockMatchingTests(unittest.TestCase):
                 matches = message_lock_matches(message(**{field: payload}), "")
                 self.assertNotIn("media", matches)
 
-    def test_gif_document_matches_specific_gif_and_file_categories_only(self):
+    def test_gif_document_never_matches_generic_file_lock(self):
         msg = message(document=SimpleNamespace(mime_type="image/gif"))
         matches = message_lock_matches(msg, "")
         self.assertIn("gif", matches)
-        self.assertIn("file", matches)
+        self.assertNotIn("file", matches)
         self.assertNotIn("media", matches)
+        selected, action = select_message_lock_action(matches, {"lock_file_action": 1})
+        self.assertEqual((selected, action), (None, 0))
+
+    def test_native_telegram_animation_has_no_deletion_lock(self):
+        msg = message(animation=object())
+        matches = message_lock_matches(msg, "")
+        self.assertIn("gif", matches)
+        self.assertNotIn("file", matches)
+        selected, action = select_message_lock_action(matches, {"lock_file_action": 1})
+        self.assertEqual((selected, action), (None, 0))
+
+    def test_repeated_gifs_are_not_treated_as_media_spam(self):
+        from pulse.spam_detection import media_signature
+        animation = SimpleNamespace(file_unique_id="same-animation")
+        gif_document = SimpleNamespace(file_unique_id="same-document", mime_type="image/gif")
+        self.assertIsNone(media_signature(message(animation=animation)))
+        self.assertIsNone(media_signature(message(document=gif_document)))
 
     def test_umbrella_media_setting_cannot_delete_ordinary_media(self):
         payloads = (
