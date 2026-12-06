@@ -646,6 +646,12 @@ def init_db() -> None:
             reason TEXT NOT NULL, last_seen TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY(chat_id,user_id)
         );
+        CREATE TABLE IF NOT EXISTS blocked_sticker_ids(
+            file_unique_id TEXT PRIMARY KEY,
+            category TEXT NOT NULL DEFAULT 'sexual_content',
+            confidence REAL NOT NULL,
+            detected_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
         CREATE TABLE IF NOT EXISTS seen_members(
             chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
             username TEXT, full_name TEXT NOT NULL DEFAULT '',
@@ -4154,6 +4160,47 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
     else:
         if user.id in admin_ids:
             return
+    # A visually confirmed sticker is remembered globally for this bot's
+    # managed groups. Check the durable unique ID before burst/repeat logic.
+    sticker = getattr(msg, "sticker", None)
+    sticker_unique_id = getattr(sticker, "file_unique_id", None) if sticker else None
+    if sticker_unique_id:
+        with db() as c:
+            known_sticker = c.execute(
+                "SELECT 1 FROM blocked_sticker_ids WHERE file_unique_id=?",
+                (sticker_unique_id,),
+            ).fetchone()
+        if known_sticker:
+            LOG.info("Moderation decision chat=%s reason=known_blocked_sticker action=delete", chat.id)
+            try:
+                await context.bot.delete_message(chat.id, msg.message_id)
+                with db() as c:
+                    c.execute("UPDATE activity SET deleted=deleted+1 WHERE chat_id=?", (chat.id,))
+                    c.commit()
+            except TelegramError as exc:
+                LOG.warning("Could not delete known blocked sticker in chat=%s: %s", chat.id, exc)
+            return
+
+        # Only the visual sexual-content score can seed the shared blocklist.
+        # OCR/caption profanity, repeated use, and provider errors never do.
+        if await image_contains_profanity(context.bot, msg, sexual_only=True):
+            with db() as c:
+                c.execute(
+                    "INSERT OR IGNORE INTO blocked_sticker_ids(file_unique_id,category,confidence) "
+                    "VALUES(?, 'sexual_content', ?)",
+                    (sticker_unique_id, float(os.getenv("PULSE_IMAGE_SEXUAL_THRESHOLD", "0.80"))),
+                )
+                c.commit()
+            LOG.info("Moderation decision chat=%s reason=new_blocked_sticker action=delete", chat.id)
+            try:
+                await context.bot.delete_message(chat.id, msg.message_id)
+                with db() as c:
+                    c.execute("UPDATE activity SET deleted=deleted+1 WHERE chat_id=?", (chat.id,))
+                    c.commit()
+            except TelegramError as exc:
+                LOG.warning("Could not delete newly blocked sticker in chat=%s: %s", chat.id, exc)
+            return
+
     if await enforce_force_join(msg, chat, user, context):
         return
     text = msg.text or msg.caption or ""
