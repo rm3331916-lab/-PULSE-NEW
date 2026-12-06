@@ -1,3 +1,4 @@
 python-telegram-bot==22.5
 openai>=1.55,<3
 Pillow>=10.4,<13
+imageio-ffmpeg>=0.5,<1
