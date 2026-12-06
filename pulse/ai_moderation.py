@@ -294,12 +294,10 @@ def _image_moderation_flagged(result, threshold: float = 0.80) -> bool:
 
 
 async def image_contains_profanity(bot, message) -> bool:
-    """Conservatively scan visible text in still images, GIF frames and stickers.
+    """Scan image, GIF, video-sticker and TGS frames for text and sexual content.
 
-    Local Tesseract OCR works without an API key. If OPENAI_API_KEY is set,
-    the optional vision transcription remains an additional check. OCR/model,
-    download, size or format failures are fail-open and keep the media.
-    This detects written words only; it does not claim to classify visual scenes.
+    Local OCR works without an API key. Visual moderation uses the multimodal
+    moderation endpoint when OPENAI_API_KEY is configured. Failures are fail-open.
     """
     api_key = os.getenv("OPENAI_API_KEY", "").strip()
     caption = getattr(message, "caption", None) or ""
@@ -394,5 +392,5 @@ async def image_contains_profanity(bot, message) -> bool:
         )
         return flagged
     except Exception as exc:
-        LOG.warning("Media text scan unavailable; keeping media unchanged: %s", exc)
+        LOG.warning("Media scan unavailable; keeping media unchanged: %s", exc)
         return False
