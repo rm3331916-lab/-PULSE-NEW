@@ -4119,13 +4119,6 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
             "Username detected but username lock is disabled in chat=%s (configured_action=%s)",
             chat.id, s.get("lock_username_action", 0),
         )
-    if reason:
-        media_types = message_media_types(msg)
-        LOG.info(
-            "Moderation matched chat=%s user=%s reason=%s action=%s "
-            "matched_locks=%s media_types=%s",
-            chat.id, user.id, reason, action, matched_locks, media_types,
-        )
     if not reason and s.get("anti_flood",1) and len(q) >= FLOOD_LIMIT:
         reason, action = "flood", 1
     if not reason and s.get("anti_spam",1):
@@ -4174,6 +4167,14 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
                     "AI moderation matched chat=%s user=%s category=%s confidence=%.2f",
                     chat.id, user.id, ai_result.category, ai_result.confidence,
                 )
+    if reason:
+        # Record every deletion/moderation cause, not only configured content locks.
+        # This makes independent paths (flood, spam, AI, and content locks)
+        # distinguishable in Railway logs without storing message contents.
+        LOG.info(
+            "Moderation decision chat=%s reason=%s action=%s matched_locks=%s media_types=%s",
+            chat.id, reason, action, matched_locks, message_media_types(msg),
+        )
     if reason in ("spam", "repeat", "media_repeat", "ai_spam", "hacker_lock"):
         signal_reason = {"spam": "الگوی پیام تبلیغاتی/اسپم", "repeat": "تکرار پیام", "media_repeat": "تکرار رسانه", "ai_spam": "تشخیص اسپم با اطمینان بالا", "hacker_lock": "پیوند یا محتوای مشکوک با اطمینان بالا"}[reason]
         with db() as c:
