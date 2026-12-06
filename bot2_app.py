@@ -122,7 +122,7 @@ def db() -> sqlite3.Connection:
     return conn
 
 LOCK_PAGES = (
-    (("link", "لینک"), ("forward", "فوروارد"), ("username", "یوزرنیم"), ("hashtag", "هشتگ"), ("media", "رسانه")),
+    (("link", "لینک"), ("forward", "فوروارد"), ("username", "یوزرنیم"), ("hashtag", "هشتگ")),
     (("persian", "فارسی"), ("english", "انگلیسی"), ("profanity", "فحش"), ("location", "موقعیت"), ("emoji", "ایموجی")),
     (("text", "متن"), ("wallet", "کیف"), ("contact", "مخاطب"), ("photo", "عکس")),
     (("video", "فیلم"), ("voice", "صدا"), ("music", "موزیک"), ("game", "بازی")),
