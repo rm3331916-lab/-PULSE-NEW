@@ -1013,10 +1013,13 @@ def settings_keyboard() -> InlineKeyboardMarkup:
         for label, callback in SETTINGS_ITEMS
     ])
 
-def settings_submenu_keyboard(section: str = "advanced_settings") -> InlineKeyboardMarkup:
+def settings_submenu_keyboard(section: str = "advanced_settings", s: dict | None = None) -> InlineKeyboardMarkup:
     rows = []
+    s = s or {}
     if section == "group_locks":
         rows.append([InlineKeyboardButton(fancy_button_label("قفل هکر"), callback_data="hackerlock:open")])
+        rows.append([InlineKeyboardButton(fancy_button_label(f"{toggle(int(s.get('anti_spam', 1)))} اسپم هوشمند"), callback_data="toggle:anti_spam:group_locks")])
+        rows.append([InlineKeyboardButton(fancy_button_label(f"{toggle(int(s.get('anti_flood', 1)))} سیل هوشمند"), callback_data="toggle:anti_flood:group_locks")])
     if section == "advanced_settings":
         rows.append([InlineKeyboardButton(fancy_button_label("تنظیم محتوا پیشرفته"), callback_data="panel:force_join_settings")])
         rows.append([InlineKeyboardButton(fancy_button_label("صفحه بعد"), callback_data="panel:advanced_settings_last")])
@@ -2474,7 +2477,7 @@ async def show_panel(update: Update, context: ContextTypes.DEFAULT_TYPE, section
             "advanced_settings_last": "وضعیت ربات‌ها و نوع فورواردهای قابل حذف را انتخاب کن.",
         }
         text = panel_header(titles[section], update, hints[section])
-        markup = advanced_settings_page2_keyboard(s) if section == "advanced_settings_last" else settings_submenu_keyboard(section)
+        markup = advanced_settings_page2_keyboard(s) if section == "advanced_settings_last" else settings_submenu_keyboard(section, s)
     elif section == "hacker_lock":
         enabled = int(s.get("hacker_lock_enabled", 0) or 0)
         action = int(s.get("hacker_lock_action", 0) or 0)
@@ -2996,7 +2999,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             return
         parts = data.split(":")
         key = parts[1]
-        return_to = parts[2] if len(parts) > 2 and parts[2] in ("settings", "security") else "settings"
+        return_to = parts[2] if len(parts) > 2 and parts[2] in ("settings", "security", "group_locks") else "settings"
         s = settings(chat.id)
         new_value = 0 if s.get(key, 0) else 1
         if key == "ai_moderation" and new_value and not ai_moderation_configured():
