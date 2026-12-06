@@ -122,7 +122,7 @@ def db() -> sqlite3.Connection:
     return conn
 
 LOCK_PAGES = (
-    (("link", "لینک"), ("forward", "فوروارد"), ("username", "یوزرنیم"), ("hashtag", "هشتگ")),
+    (("link", "لینک"), ("forward", "فوروارد"), ("username", "یوزرنیم"), ("hashtag", "هشتگ"), ("media", "رسانه")),
     (("persian", "فارسی"), ("english", "انگلیسی"), ("profanity", "فحش"), ("location", "موقعیت"), ("emoji", "ایموجی")),
     (("text", "متن"), ("wallet", "کیف"), ("contact", "مخاطب"), ("photo", "عکس")),
     (("video", "فیلم"), ("voice", "صدا"), ("music", "موزیک"), ("game", "بازی")),
@@ -4145,12 +4145,16 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
                         media_repeats.popleft()
                     if sum(1 for _, item in media_repeats if item == signature) >= 3:
                         reason, action = "media_repeat", int(s.get("anti_spam_action", 1) or 0)
-    # When the profanity lock is configured, optionally OCR still images and
-    # sampled GIF frames. A scan failure never causes a deletion.
-    if not reason and int(s.get("lock_profanity_action", 0) or 0):
+    # The umbrella media lock is content-based: it scans supported image/GIF/
+    # sticker payloads for visible profanity, but never blocks media by type.
+    # The separate profanity lock keeps its existing behavior. Scan failures
+    # are fail-open, so healthy media is not deleted because a provider failed.
+    media_action = int(s.get("lock_media_action", 0) or 0)
+    profanity_action = int(s.get("lock_profanity_action", 0) or 0)
+    if not reason and message_media_types(msg) and (media_action or profanity_action):
         if await image_contains_profanity(context.bot, msg):
-            reason = "profanity"
-            action = int(s.get("lock_profanity_action", 0) or 0)
+            reason = "media_profanity" if media_action else "profanity"
+            action = media_action or profanity_action
     # AI evaluates message content and URLs only; it never identifies a person as a hacker.
     # The dedicated hacker lock acts only on high-confidence spam/scam/phishing/malware results.
     ai_result = None
