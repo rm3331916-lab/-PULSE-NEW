@@ -17,6 +17,7 @@ from typing import Optional
 from zoneinfo import ZoneInfo
 
 from pulse.ai_moderation import analyze_message, ai_moderation_configured
+from pulse.spam_detection import text_spam_reason, media_signature
 from pulse.user_intelligence import (
     register_user_intelligence, member_report, suspicious_member_check,
     member_statistics, active_members, member_topics,
@@ -44,6 +45,7 @@ FLOOD_MUTE_MINUTES = 2
 USER_ACTIVITY: dict[tuple[int, int], deque[float]] = defaultdict(deque)
 ADMIN_CACHE: dict[int, tuple[float, set[int]]] = {}
 REPEAT_ACTIVITY: dict[tuple[int, int], deque[str]] = defaultdict(deque)
+MEDIA_REPEAT_ACTIVITY: dict[tuple[int, int], deque[tuple[float, str]]] = defaultdict(deque)
 WELCOME_DEFAULT = "به گروه خوش آمدید، {name}."
 STATS_TIMEZONE_NAME = os.getenv("BOT_STATS_TIMEZONE", "Asia/Tehran")
 try:
@@ -4029,16 +4031,28 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
     if not reason and s.get("anti_flood",1) and len(q) >= FLOOD_LIMIT:
         reason, action = "flood", 1
     if not reason and s.get("anti_spam",1):
-        lowered = text.casefold()
-        if any(p.search(lowered) for p in SPAM_PATTERNS):
+        # Layer 1: local text/caption signals; no network call or media download.
+        if text_spam_reason(text):
             reason, action = "spam", 1
         else:
+            # Layer 2: repeated identical text from the same sender.
             repeats = REPEAT_ACTIVITY[key]
             if text.strip():
-                repeats.append(re.sub(r"\s+"," ",lowered)[:180])
+                repeats.append(re.sub(r"\\s+"," ",text.casefold())[:180])
                 while len(repeats)>4: repeats.popleft()
                 if len(repeats)>=4 and len(set(repeats))==1:
                     reason, action = "repeat", 1
+            # Layer 3: repeated identical sticker/GIF/photo/video/file/audio.
+            # Telegram's file_unique_id is checked locally; nothing is downloaded.
+            if not reason:
+                signature = media_signature(msg)
+                if signature:
+                    media_repeats = MEDIA_REPEAT_ACTIVITY[key]
+                    media_repeats.append((now, signature))
+                    while media_repeats and now - media_repeats[0][0] > 30.0:
+                        media_repeats.popleft()
+                    if sum(1 for _, item in media_repeats if item == signature) >= 3:
+                        reason, action = "media_repeat", 1
     # AI evaluates message content and URLs only; it never identifies a person as a hacker.
     # The dedicated hacker lock acts only on high-confidence spam/scam/phishing/malware results.
     ai_result = None
@@ -4062,8 +4076,8 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
                     "AI moderation matched chat=%s user=%s category=%s confidence=%.2f",
                     chat.id, user.id, ai_result.category, ai_result.confidence,
                 )
-    if reason in ("spam", "repeat", "ai_spam", "hacker_lock"):
-        signal_reason = {"spam": "الگوی پیام تبلیغاتی/اسپم", "repeat": "تکرار پیام", "ai_spam": "تشخیص اسپم با اطمینان بالا", "hacker_lock": "پیوند یا محتوای مشکوک با اطمینان بالا"}[reason]
+    if reason in ("spam", "repeat", "media_repeat", "ai_spam", "hacker_lock"):
+        signal_reason = {"spam": "الگوی پیام تبلیغاتی/اسپم", "repeat": "تکرار پیام", "media_repeat": "تکرار رسانه", "ai_spam": "تشخیص اسپم با اطمینان بالا", "hacker_lock": "پیوند یا محتوای مشکوک با اطمینان بالا"}[reason]
         with db() as c:
             c.execute(
                 "INSERT INTO tabchi_signals(chat_id,user_id,username,full_name,reason,last_seen) "
@@ -4082,7 +4096,7 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
                 try: await msg.reply_text(row["response"])
                 except TelegramError: pass
         return
-    if action == 1 or reason in ("flood", "spam", "repeat"):
+    if action == 1 or reason in ("flood", "spam", "repeat", "media_repeat"):
         try:
             await msg.delete()
             with db() as c:
@@ -4091,7 +4105,7 @@ async def moderation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
             LOG.warning("Could not delete message for %s in %s: %s", reason, chat.id, exc)
         # A lock configured as "delete message" must do nothing else:
         # no group notice, warning, mute, ban, or follow-up Telegram request.
-        if action == 1 and reason not in ("flood", "spam", "repeat"):
+        if action == 1 and reason not in ("flood", "spam", "repeat", "media_repeat"):
             return
     try:
         if action == 2:
