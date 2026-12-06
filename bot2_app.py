@@ -124,7 +124,7 @@ def db() -> sqlite3.Connection:
 LOCK_PAGES = (
     (("link", "لینک"), ("forward", "فوروارد"), ("username", "یوزرنیم"), ("hashtag", "هشتگ")),
     (("persian", "فارسی"), ("english", "انگلیسی"), ("profanity", "فحش"), ("location", "موقعیت"), ("emoji", "ایموجی")),
-    (("text", "متن"), ("wallet", "کیف"), ("contact", "مخاطب"), ("photo", "عکس"), ("gif", "گیف")),
+    (("text", "متن"), ("wallet", "کیف"), ("contact", "مخاطب"), ("photo", "عکس")),
     (("video", "فیلم"), ("voice", "صدا"), ("music", "موزیک"), ("game", "بازی")),
     (("sticker", "استیکر"), ("file", "فایل"), ("inline", "اینلاین"), ("selfie", "سلفی")),
 )
@@ -558,7 +558,10 @@ def message_lock_matches(msg, text: str) -> list[str]:
         matches.append("game")
     if getattr(msg, "sticker", None) is not None:
         matches.append("sticker")
-    if getattr(msg, "document", None) is not None:
+    # GIF documents are animations, not ordinary downloadable files; never let
+    # the generic file lock remove them. Their visible frames are checked only
+    # by the separate profanity OCR path when that setting is enabled.
+    if document is not None and (getattr(document, "mime_type", "") or "").lower() != "image/gif":
         matches.append("file")
     if getattr(msg, "via_bot", None) is not None:
         matches.append("inline")
