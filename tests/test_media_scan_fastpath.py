@@ -1,11 +1,53 @@
 import io
+import os
 import unittest
+from unittest.mock import patch
 
 from PIL import Image
 
 from types import SimpleNamespace
 
-from pulse.ai_moderation import _decode_media_frames, _image_moderation_flagged, _sample_frame_indexes
+from pulse.ai_moderation import (
+    _decode_media_frames, _image_moderation_flagged, _sample_frame_indexes,
+    image_contains_profanity,
+)
+
+
+class MediaRoutingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_video_video_note_and_mp4_document_use_video_decoder(self):
+        class FakeTelegramFile:
+            async def download_as_bytearray(self):
+                return bytearray(b"video-bytes")
+
+        class FakeBot:
+            def __init__(self):
+                self.requested_file_ids = []
+
+            async def get_file(self, file_id):
+                self.requested_file_ids.append(file_id)
+                return FakeTelegramFile()
+
+        bot = FakeBot()
+        frame = Image.new("RGB", (16, 16), "white")
+        cases = (
+            ("video", SimpleNamespace(file_id="video-id")),
+            ("video_note", SimpleNamespace(file_id="video-note-id")),
+            ("document", SimpleNamespace(file_id="document-id", mime_type="video/mp4")),
+        )
+        with patch.dict(os.environ, {"OPENAI_API_KEY": ""}), \
+             patch("pulse.ai_moderation._decode_media_frames", return_value=[frame]) as decode, \
+             patch("pulse.ai_moderation._local_ocr_text", return_value=""):
+            for field, payload in cases:
+                message = SimpleNamespace(
+                    caption="", photo=None, animation=None, sticker=None,
+                    document=None, video=None, video_note=None,
+                )
+                setattr(message, field, payload)
+                self.assertFalse(await image_contains_profanity(bot, message))
+
+        self.assertEqual(bot.requested_file_ids, ["video-id", "video-note-id", "document-id"])
+        self.assertEqual(decode.call_count, 3)
+        self.assertTrue(all(call.args == (b"video-bytes", True, False) for call in decode.call_args_list))
 
 
 class MediaDecodeFastPathTests(unittest.TestCase):
