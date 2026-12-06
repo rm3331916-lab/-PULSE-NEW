@@ -155,3 +155,91 @@ async def analyze_message(text: str) -> Optional[AIResult]:
         # Keep the Telegram update loop alive if the AI provider is unavailable.
         LOG.warning("AI moderation unavailable; using local moderation only: %s", exc)
         return None
+
+async def image_contains_profanity(bot, message) -> bool:
+    """OCR visible text in still images/GIF frames and match the local profanity list.
+
+    Optional: requires OPENAI_API_KEY and Pillow. Any provider/download/format
+    failure is fail-open so ordinary media is never removed because scanning failed.
+    """
+    api_key = os.getenv("OPENAI_API_KEY", "").strip()
+    if not api_key:
+        return False
+
+    file_id = None
+    media = getattr(message, "photo", None)
+    if media:
+        file_id = media[-1].file_id if media else None
+    if not file_id:
+        sticker = getattr(message, "sticker", None)
+        if sticker and not getattr(sticker, "is_animated", False) and not getattr(sticker, "is_video", False):
+            file_id = sticker.file_id
+    if not file_id:
+        document = getattr(message, "document", None)
+        if document and (getattr(document, "mime_type", "") or "").lower() in {
+            "image/gif", "image/webp", "image/png", "image/jpeg"
+        }:
+            file_id = document.file_id
+    # Telegram's Animation payload is usually MP4; don't pretend it is a GIF.
+    # Animated WebM/TGS stickers are also skipped until a safe frame extractor exists.
+    if not file_id:
+        return False
+
+    try:
+        from PIL import Image, ImageSequence
+        import io
+        import base64
+
+        telegram_file = await bot.get_file(file_id)
+        raw = bytes(await telegram_file.download_as_bytearray())
+        if not raw or len(raw) > 8 * 1024 * 1024:
+            return False
+
+        with Image.open(io.BytesIO(raw)) as source:
+            frames = []
+            frame_total = int(getattr(source, "n_frames", 1) or 1)
+            indexes = sorted({0, frame_total // 2, frame_total - 1}) if frame_total > 1 else [0]
+            for index in indexes[:3]:
+                source.seek(index)
+                frame = source.convert("RGB")
+                frame.thumbnail((1280, 1280))
+                buffer = io.BytesIO()
+                frame.save(buffer, format="JPEG", quality=82)
+                encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
+                frames.append({
+                    "type": "image_url",
+                    "image_url": {"url": "data:image/jpeg;base64," + encoded, "detail": "high"},
+                })
+        if not frames:
+            return False
+
+        client = _get_client(api_key)
+        response = await client.chat.completions.create(
+            model=os.getenv("PULSE_VISION_MODEL", "gpt-4o-mini"),
+            temperature=0,
+            max_tokens=250,
+            messages=[
+                {
+                    "role": "system",
+                    "content": (
+                        "Transcribe only text that is visibly written in the supplied image(s). "
+                        "Do not infer, translate, or invent text. Return only the visible text, "
+                        "or an empty response if no readable text is present."
+                    ),
+                },
+                {"role": "user", "content": [
+                    {"type": "text", "text": "Read visible written text in these image frames."},
+                    *frames,
+                ]},
+            ],
+        )
+        visible_text = response.choices[0].message.content or ""
+        return bool(re.search(
+            r"(?<![\\w])(?:کصکش|کص|کیر|جنده|حرومزاده)(?![\\w])|"
+            r"(?<![A-Za-z])(?:fuck|shit|bitch)(?![A-Za-z])",
+            visible_text,
+            re.I,
+        ))
+    except Exception as exc:
+        LOG.warning("Image text scan unavailable; keeping media unchanged: %s", exc)
+        return False
