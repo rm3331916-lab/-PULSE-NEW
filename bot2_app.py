@@ -464,7 +464,10 @@ def message_media_types(msg) -> list[str]:
         ("sticker", "sticker"),
         ("video_note", "video_note"),
     )
-    return [label for field, label in fields if getattr(msg, field, None) is not None]
+    # Telegram's photo field is a sequence; an empty sequence is not a media payload.
+    # Use truthiness consistently so empty optional collections cannot activate
+    # the umbrella media lock for an otherwise ordinary text message.
+    return [label for field, label in fields if bool(getattr(msg, field, None))]
 
 
 def message_lock_matches(msg, text: str) -> list[str]:
