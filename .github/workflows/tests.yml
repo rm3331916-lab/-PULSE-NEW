@@ -2,7 +2,7 @@ name: PULSE checks
 
 on:
   push:
-    branches: [main, feature/group-manager-bot]
+    branches: [main, feature/group-manager-bot, perf/media-moderation-fast-path]
   pull_request:
     branches: [main]
 
