@@ -75,6 +75,15 @@ class MediaLockMatchingTests(unittest.TestCase):
         )
         self.assertEqual((selected, action), ("video", 1))
 
+    def test_warning_action_does_not_require_restrict_permission(self):
+        from bot2_app import lock_action_required_permission
+        self.assertIsNone(lock_action_required_permission(3))
+
+    def test_mute_and_ban_require_restrict_permission(self):
+        from bot2_app import lock_action_required_permission
+        self.assertEqual(lock_action_required_permission(2)[0], "can_restrict_members")
+        self.assertEqual(lock_action_required_permission(4)[0], "can_restrict_members")
+
 
 if __name__ == "__main__":
     unittest.main()
