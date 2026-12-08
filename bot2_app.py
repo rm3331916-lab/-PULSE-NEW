@@ -1030,13 +1030,13 @@ SETTINGS_ITEMS = [
 def anti_betrayal_keyboard(s: dict) -> InlineKeyboardMarkup:
     enabled = int(s.get("anti_betrayal_enabled", 0) or 0)
     mode = str(s.get("anti_betrayal_mode", "smart") or "smart")
-    minutes = max(1, min(60, int(s.get("anti_betrayal_minutes", 2) or 2)))
+    minutes = max(1, min(10, int(s.get("anti_betrayal_minutes", 2) or 2)))
     sensitivity = max(1, min(50, int(s.get("anti_betrayal_sensitivity", 8) or 8)))
     mode_label = "هوشمند" if mode == "smart" else "مطلق"
     return InlineKeyboardMarkup([
         [InlineKeyboardButton(fancy_button_label(f"{toggle(enabled)} حالت ضد خیانت"), callback_data="anti_betrayal:toggle")],
         [InlineKeyboardButton(fancy_button_label(f"وضعیت ضد خیانت: {mode_label}"), callback_data="anti_betrayal:mode")],
-        [InlineKeyboardButton(fancy_button_label(f"زمان ضد خیانت: {persian_digits(minutes)} دقیقه"), callback_data="anti_betrayal:minutes:0")],
+        [InlineKeyboardButton(fancy_button_label(f"عدد ضد خیانت: {persian_digits(minutes)}"), callback_data="anti_betrayal:minutes:0")],
         [InlineKeyboardButton(fancy_button_label("≪≪"), callback_data="anti_betrayal:minutes:-5"),
          InlineKeyboardButton(fancy_button_label("≪"), callback_data="anti_betrayal:minutes:-1"),
          InlineKeyboardButton(fancy_button_label("≫"), callback_data="anti_betrayal:minutes:1"),
@@ -2925,7 +2925,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 await q.answer("مقدار نامعتبر است.", show_alert=True)
                 return
             field = "anti_betrayal_minutes" if parts[1] == "minutes" else "anti_betrayal_sensitivity"
-            low, high = (1, 60) if parts[1] == "minutes" else (1, 50)
+            low, high = (1, 10) if parts[1] == "minutes" else (1, 50)
             default = 2 if parts[1] == "minutes" else 8
             value = max(low, min(high, int(config.get(field, default) or default) + delta))
             with db() as c:
